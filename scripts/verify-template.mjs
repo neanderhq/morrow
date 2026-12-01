@@ -98,7 +98,7 @@ async function main() {
     const legacyTokens = [randomBytes(12).toString('hex'), randomBytes(12).toString('hex')];
     for (const [index, token] of legacyTokens.entries()) {
       await db.query("INSERT INTO verification (id, identifier, value, expires_at) VALUES ($1, $2, $3, $4)",
-        [randomUUID(), 'reset-password:' + token, legacyAccount, new Date(Date.now() + (index === 0 ? -60_000 : 60_000))]);
+        [randomUUID(), 'reset-password:' + token, legacyAccount, new Date(Date.now() + (index === 0 ? -60_000 : 60_000)).toISOString()]);
     }
     const resetPayload = { newPassword: 'FictionalManagedReset-2177!!' };
     const attemptReset = (token) => context.request.post(origin.origin + '/api/auth/reset-password', {
