@@ -7,6 +7,7 @@ import { consumeRecruitingRequest } from "../../../../server/application-rate-li
 import { getDb } from "../../../../server/db";
 import { sameOrigin } from "../../../../server/http";
 import { validEmail, validPassword } from "../../../../server/policy";
+import { resetTokenKind } from "../../../../server/security";
 import { memberships, user } from "../../../../server/schema";
 
 function authPath(request: Request) {
@@ -18,9 +19,9 @@ function denied() {
 }
 
 export async function GET(request: Request) {
-  const match = /^\/reset-password\/([A-Za-z0-9_-]{43})$/.exec(authPath(request));
+  const match = /^\/reset-password\/([^/]+)$/.exec(authPath(request));
   const origin = process.env.BETTER_AUTH_URL;
-  if (!origin || !match) return denied();
+  if (!origin || !match || !resetTokenKind(match[1])) return denied();
   const location = new URL("/reset-password", origin);
   location.searchParams.set("token", match[1]);
   return new Response(null, { status: 303, headers: { Location: location.href, "Cache-Control": "no-store" } });

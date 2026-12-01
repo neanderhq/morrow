@@ -1,4 +1,4 @@
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, or, sql } from "drizzle-orm";
 import { getMember } from "../../../../../server/access";
 import { getDb } from "../../../../../server/db";
 import { forbidden, sameOrigin, unauthorized } from "../../../../../server/http";
@@ -23,7 +23,9 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
   const expiresAt = new Date(Date.now() + 60 * 60 * 1000);
   await getDb().transaction(async (tx) => {
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${identifier}))`);
-    await tx.delete(verification).where(eq(verification.identifier, identifier));
+    await tx.delete(verification).where(and(eq(verification.value, target.userId), or(
+      eq(verification.identifier, identifier), sql`${verification.identifier} like 'reset-password:%'`,
+    )));
     await tx.insert(verification).values({
       id: hashActionToken(token), identifier, value: target.userId, expiresAt,
     });

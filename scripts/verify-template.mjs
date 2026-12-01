@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { mkdtemp, writeFile, rm, mkdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -93,6 +93,40 @@ async function main() {
     await emulator.auth.updateUser('morrow-demo-admin', { disabled: true });
     assert.equal((await context.request.get(origin.origin + '/api/profile')).status(), 401);
     await emulator.auth.updateUser('morrow-demo-admin', { disabled: false });
+    const legacyEmail = 'recruiter@morrow.test';
+    const legacyAccount = 'morrow-demo-recruiter';
+    const legacyTokens = [randomBytes(12).toString('hex'), randomBytes(12).toString('hex')];
+    for (const [index, token] of legacyTokens.entries()) {
+      await db.query("INSERT INTO verification (id, identifier, value, expires_at) VALUES ($1, $2, $3, $4)",
+        [randomUUID(), 'reset-password:' + token, legacyAccount, new Date(Date.now() + (index === 0 ? -60_000 : 60_000))]);
+    }
+    const resetPayload = { newPassword: 'FictionalManagedReset-2177!!' };
+    const attemptReset = (token) => context.request.post(origin.origin + '/api/auth/reset-password', {
+      headers: { origin: origin.origin }, data: { ...resetPayload, token },
+    });
+    assert.equal((await attemptReset(legacyTokens[0])).status(), 400);
+    const link = new URL('/api/auth/reset-password/' + legacyTokens[1], origin);
+    link.searchParams.set('callbackURL', origin.origin + '/reset-password');
+    const redirected = await context.request.get(link.href, { maxRedirects: 0 });
+    assert.equal(redirected.status(), 303);
+    assert.equal(new URL(redirected.headers().location).searchParams.get('token'), legacyTokens[1]);
+    const legacyResets = await Promise.all([attemptReset(legacyTokens[1]), attemptReset(legacyTokens[1])]);
+    assert.deepEqual(legacyResets.map((response) => response.status()).sort(), [200, 400]);
+    assert.equal((await emulator.auth.getUser(legacyAccount)).email, legacyEmail);
+    const loginAfterReset = async (secret) => context.request.post(origin.origin + '/api/auth/sign-in/email', {
+      headers: { origin: origin.origin, 'x-forwarded-for': '2001:db8:' + randomUUID().slice(0, 4) + ':1777::1' },
+      data: { email: legacyEmail, password: secret },
+    });
+    assert.equal((await loginAfterReset(password)).status(), 401);
+    const resetContext = await browser.newContext();
+    await json(await resetContext.request.post(origin.origin + '/api/auth/sign-in/email', {
+      headers: { origin: origin.origin, 'x-forwarded-for': '2001:db8:' + randomUUID().slice(0, 4) + ':1788::1' },
+      data: { email: legacyEmail, password: resetPayload.newPassword },
+    }));
+    await resetContext.close();
+    // Put the fixture password back for the remaining seeded role regressions.
+    await emulator.auth.updateUser(legacyAccount, { password });
+    console.log('PASS: Unexpired legacy reset token, expiry, one-time claim and native password update.');
     const capture = process.env.MORROW_CAPTURE_DIRECTORY;
     if (capture) { await mkdir(join(capture, 'screenshots'), { recursive: true }); await page.screenshot({ path: join(capture, 'thumbnail.png') }); }
     await page.goto(`${origin.origin}/jobs`);
