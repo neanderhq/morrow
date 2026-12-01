@@ -168,6 +168,7 @@ export const rejectionEmails = pgTable("rejection_email", {
   recipient: text("recipient").notNull(),
   subject: text("subject").notNull(),
   body: text("body").notNull(),
+  htmlBody: text("html_body"),
   status: text("status").default("queued").notNull(),
   attempts: integer("attempts").default(0).notNull(),
   providerMessageId: text("provider_message_id"),

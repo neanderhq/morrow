@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { json, screen, signIn } from './check-next-recruiting.mjs';
 
 const APPLICATION = 'd1000000-0000-4000-8000-000000000001';
@@ -11,6 +13,18 @@ const SIBLING = 'd1000000-0000-4000-8000-000000000005';
 export const fixturePort = 9183;
 export const fixtureSender = 'recruiting@morrow.test';
 export const fixtureConfigurationSet = 'morrow-fixture';
+const fixtureSubject = 'An update on your Morrow application';
+const fixtureBody = [
+  'Hi Alex,',
+  '',
+  'Thank you for applying for the Senior Product Engineer role and sharing your work with us.',
+  'We’ve decided to close your application for this role. We appreciate the time you spent with our team.',
+  '',
+  'Thank you again,',
+  '  Rémi & the Morrow recruiting team',
+].join('\n');
+const longBody = ('Références — 東京 😀 <a href="https://fictional.invalid">literal</a>\n\n'
+  + '  <img src=x onerror="alert(1)"> & <script>alert(1)</script>\n' + 'unbroken'.repeat(630)).slice(0,5000);
 
 // Executed in the network namespace of the built app container, on loopback.
 export const controlledEmailProvider = [String.raw`
@@ -36,10 +50,43 @@ http.createServer(async (req, res) => {
   byRequest.set(key, previous + 1);
   attempts.push({key, body});
   if (body.Content.Simple.Subject.Data === 'Fixture definite failure' && !previous) return send(400, {message:'Fixture refusal'}, 'MessageRejected');
+  if (body.Content.Simple.Subject.Data === 'Fixture definite failure') await new Promise(resolve => setTimeout(resolve, 350));
   if (body.Content.Simple.Subject.Data === 'Fixture uncertain outcome') return send(503, {message:'Fixture lost outcome'}, 'ServiceUnavailableException');
   return send(200, {MessageId:'fixture-provider-' + key});
 }).listen(Number(process.argv[2]), '127.0.0.1');
 `, fixtureSender, String(fixturePort)];
+
+async function checkEmailAlternatives(browser, payload, subject, body, capture) {
+  const content = payload.Content.Simple;
+  assert.deepEqual(content.Subject, { Data: subject, Charset: 'UTF-8' });
+  assert.deepEqual(content.Body.Text, { Data: body, Charset: 'UTF-8' });
+  assert.equal(content.Body.Html?.Charset, 'UTF-8');
+  const html = content.Body.Html.Data;
+  if (capture) await mkdir(capture, { recursive: true });
+  for (const width of [640, 375]) {
+    const context = await browser.newContext({ viewport: { width, height: 720 } });
+    try {
+      await context.route('**/*', route => route.abort());
+      const page = await context.newPage();
+      await page.setContent(html);
+      assert.equal(await page.getByRole('heading', { level: 1 }).textContent(), subject);
+      assert.equal(await page.locator('#message').innerText(), body);
+      assert.equal(await page.locator('[aria-hidden=true]').textContent(), body.split('\n', 1)[0]);
+      assert.equal(await page.getByRole('link').count(), 0);
+      assert.equal(await page.locator('img, script, iframe, form, button, [tabindex], [onerror], [onclick]').count(), 0);
+      await page.keyboard.press('Tab');
+      assert.equal(await page.evaluate(() => document.activeElement.tagName), 'BODY');
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+      assert.deepEqual(await page.locator('#message').evaluate(element => [element.scrollWidth, element.clientWidth])
+        .then(([scrollWidth, clientWidth]) => [scrollWidth <= clientWidth, clientWidth > 0]), [true, true]);
+      if (capture) await page.screenshot({ path: join(capture, `candidate-rejection-${width}.png`), fullPage: true });
+    } finally { await context.close(); }
+  }
+  if (capture) {
+    await writeFile(join(capture, 'candidate-rejection.html'), html);
+    await writeFile(join(capture, 'candidate-rejection-payload.json'), JSON.stringify(payload, null, 2) + '\n');
+  }
+}
 
 export async function checkRejectionDelivery(browser, origin, password, capture, providerAttempts, restart) {
   const admin = await signIn(browser, origin, 'admin@morrow.test', password);
@@ -68,9 +115,9 @@ export async function checkRejectionDelivery(browser, origin, password, capture,
     await page.waitForFunction(()=>document.activeElement?.textContent?.trim()==='Prepare rejection email');
     await open.press('Enter');
     await preview.getByText('alex@candidate.test',{exact:false}).waitFor();
-    await subjectField.fill('Fixture candidate decision');
+    await subjectField.fill(fixtureSubject);
     const message = preview.getByLabel('Message',{exact:true});
-    await message.fill('Fictional candidate message from the built runtime.');
+    await message.fill(fixtureBody);
     await screen(page,email,'rejection-preview-phone',capture);
     await message.focus();
     await page.keyboard.press('Tab');
@@ -90,7 +137,7 @@ export async function checkRejectionDelivery(browser, origin, password, capture,
     assert.equal((await json(await post(APPLICATION,{action:'send',id:queued.id},recruiter))).messages[0].status,'accepted');
     let attempts = await providerAttempts();
     assert.equal(attempts.length,1);
-    assert.equal(attempts[0].body.Content.Simple.Body.Text.Data,'Fictional candidate message from the built runtime.');
+    await checkEmailAlternatives(browser, attempts[0].body, fixtureSubject, fixtureBody, process.env.MORROW_EMAIL_CAPTURE_DIRECTORY);
     assert.deepEqual(attempts[0].body.Destination.ToAddresses,['alex@candidate.test']);
     assert.equal(attempts[0].body.FromEmailAddress,fixtureSender);
     await screen(page,email,'rejection-accepted-phone',capture);
@@ -109,16 +156,21 @@ export async function checkRejectionDelivery(browser, origin, password, capture,
     assert.equal((await providerAttempts()).length,1);
 
     const failDraft = await draft(FAIL,'Fixture definite failure');
+    failDraft.body = longBody;
     assert.equal((await post(FAIL,{...failDraft,subject:' '})).status(),400);
     await json(await post(FAIL,failDraft));
     const failure = await json(await post(FAIL,{action:'send',id:failDraft.id}));
     assert.equal(failure.messages[0].status,'failed');
     assert.equal((await post(FAIL,{action:'send',id:failDraft.id})).status(),409);
-    assert.equal((await json(await post(FAIL,{action:'retry',id:failDraft.id}))).messages[0].status,'accepted');
+    const retries = await Promise.all([post(FAIL,{action:'retry',id:failDraft.id}), post(FAIL,{action:'retry',id:failDraft.id},recruiter)]);
+    const retryStates = await Promise.all(retries.map(async response => (await json(response)).messages[0].status));
+    assert.ok(retryStates.includes('accepted') && retryStates.every(status => ['sending','accepted'].includes(status)));
     attempts = await providerAttempts();
     assert.equal(attempts.length,3);
     assert.equal(attempts[1].key,attempts[2].key);
     assert.deepEqual(attempts[1].body,attempts[2].body);
+    const stressCapture = process.env.MORROW_EMAIL_CAPTURE_DIRECTORY;
+    await checkEmailAlternatives(browser, attempts[2].body, failDraft.subject, longBody, stressCapture ? join(stressCapture, 'long-content') : null);
 
     const unknown = await draft(UNKNOWN,'Fixture uncertain outcome');
     await json(await post(UNKNOWN,unknown));
@@ -129,6 +181,8 @@ export async function checkRejectionDelivery(browser, origin, password, capture,
     assert.equal((await read(APPLICATION)).messages[0].status,'accepted');
     assert.equal((await read(CANCEL)).messages[0].status,'cancelled');
     assert.equal((await read(UNKNOWN)).messages[0].status,'unknown');
+    assert.equal((await post(UNKNOWN,{action:'send',id:unknown.id})).status(),409);
+    assert.equal((await post(UNKNOWN,{action:'retry',id:unknown.id})).status(),409);
     await json(await stage(SIBLING,'rejected'));
     assert.equal((await read(SIBLING)).messages.length,0);
     await json(await stage(SIBLING,'applied'));
