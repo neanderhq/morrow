@@ -4,13 +4,18 @@ Read `README.md` for runtime versions and existing development/check/build comma
 
 ## Development setup
 
-This recruiting app uses PostgreSQL and Better Auth; it is not the database-free starter. Follow [`docs/phase-1-setup.md`](docs/phase-1-setup.md) for local database setup, `.env.local`, migrations, first-Admin creation, role testing, and the permission matrix. Use the existing root `compose.dev.yaml` with the unique Compose project name and explicit file documented there; preserve its named database volume. Run `pnpm db:migrate` to apply tracked Drizzle migrations and `pnpm dev` to start the app. Read `docs/limitations.md`; do not advertise later recruiting phases or execute unverified database recovery. `pnpm verify` runs source/policy/build checks; `pnpm test:production` runs the actual-image suite against disposable data. The package scripts also provide `pnpm install --frozen-lockfile`, `pnpm check`, `pnpm test`, and `pnpm build`.
+This app targets Neander. Use the supported managed Neon, Firebase Auth and SES
+services from `.neander/compose.yaml`. Morrow owns staff roles, app sessions and
+recruiting data. Firebase owns passwords. The normal preview supplies the
+database, auth and email bindings. See [development](docs/development.md) for
+local test fixtures, and [limitations](docs/limitations.md) before broadening
+product scope. Keep local test credentials outside Git.
 
-Keep local credentials in gitignored `.env.local`. Production uses the separate managed Neon recipe contract. Report local database checks separately from managed Neon and production deployment proof.
-
-When adding database/auth capabilities, merge the block's complete `.neander/compose.yaml.example` in the same change. Read `docs/deployment-contract.md`; preserve the static-valid recipe fast path. Include explicit `provider: null` for user/generated requirements. Keep the public health endpoint available. Do not invent a Neon-hostname guard for a generic PostgreSQL block or weaken existing application-specific restrictions. Always scope local Docker Compose with an explicit unique `-p` and `-f`.
-
-When installing Better Auth, use the pinned `auth` CLI to generate `server/auth-schema.ts`; do not hand-author its tables. Export that schema from `server/schema.ts`, then use Drizzle Kit to generate and commit the SQL migration. Do not use `auth migrate` with the Drizzle adapter. Apply the committed migration before running `.neander/check-auth.mjs`; that script verifies runtime behavior only.
+Use the pinned Node and pnpm, `pnpm install --frozen-lockfile`, `pnpm verify`
+and the built-image `pnpm test:production` suite with its disposable database,
+Auth emulator and SES fixture. Preserve the database-free `/api/health`, the
+Compose v2 requirements and the existing Drizzle migration history. Report local
+fixture checks independently of managed preview and published acceptance.
 
 <!-- BEGIN:nextjs-agent-rules -->
 

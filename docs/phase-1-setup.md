@@ -1,42 +1,18 @@
 # Phase 1 setup and review
 
-This guide records delivered increments within recruiting Phase 1. See [known limitations](limitations.md) for what is not implemented. Stage 1 provides the workspace, Better Auth sign-in, staff roles, and session flows. Stage 2 adds jobs, public careers, applications, private resumes, and recruiting audit events. Stage 3 adds the application pipeline, history, notes, candidate view, and filters. The original briefs are preserved in [`phase-1-requirements.md`](phase-1-requirements.md), [`phase-2-requirements.md`](phase-2-requirements.md), and [`phase-3-requirements.md`](phase-3-requirements.md).
+This guide records delivered increments within recruiting Phase 1. See [known limitations](limitations.md) for what is not implemented. Stage 1 provides the workspace, managed Firebase sign-in, staff roles, and session flows. Stage 2 adds jobs, public careers, applications, private resumes, and recruiting audit events. Stage 3 adds the application pipeline, history, notes, candidate view, and filters. The original briefs are preserved in [`phase-1-requirements.md`](phase-1-requirements.md), [`phase-2-requirements.md`](phase-2-requirements.md), and [`phase-3-requirements.md`](phase-3-requirements.md).
 
-## Local setup
+## Open Morrow
 
-Use Node 24 and pnpm 11.18.0. The local database is the opt-in PostgreSQL container from the Drizzle block. Start it from the project root with a stable, unique Compose project name and explicit file:
-
-```sh
-docker compose -p morrow-dev -f compose.dev.yaml up -d --wait
-```
-
-`.env.local` is ignored by Git. The generated local file uses the Drizzle example's loopback-only database URL and a random `BETTER_AUTH_SECRET`; do not use those local database credentials in production. If the file is missing, create it with:
-
-```dotenv
-DATABASE_URL=postgresql://neander_dev:neander_dev_only@127.0.0.1:55432/neander_dev
-BETTER_AUTH_SECRET=<a new random secret of at least 32 bytes>
-BETTER_AUTH_URL=http://127.0.0.1:3000
-```
-
-Then migrate and launch:
-
-```sh
-unset DATABASE_URL
-node --env-file=.env.local .neander/migrate.mjs
-pnpm dev
-```
-
-Open `http://127.0.0.1:3000`. The first visit goes to setup when the database has no workspace; otherwise it goes to sign-in. Keep `.env.local` private. `pnpm db:migrate` is the convenience command for local migration and expects `.env.local`.
-
-Stop the local database without deleting its data:
-
-```sh
-docker compose -p morrow-dev -f compose.dev.yaml down
-```
+Use the normal Neander Preview entry point. Preview prepares the declared
+PostgreSQL database, applies tracked migrations, and supplies the managed Auth
+and email bindings. The root opens Setup on an empty database and sign-in after
+the first Admin is created. See [verification](testing.md) for isolated local
+PostgreSQL, the Firebase Auth emulator and the SES fixture.
 
 ## First Admin and role checks
 
-1. Visit `/setup`, enter the company name, your name, a work email, and a password of at least 12 characters. The first successful setup creates the workspace and makes that account Admin.
+1. Open the app from its root, enter the company name, your name, a work email, and a password of at least 12 characters. The first successful setup creates the workspace and makes that account Admin.
 2. Sign in at `/login`. From **Staff**, invite one test account for each of Recruiter, Hiring Manager, and Interviewer. Copy each generated link and open it in a separate browser profile to set a name and password. Links are single-use and expire after seven days.
 3. Sign in as each role. All roles can use Dashboard, Jobs, Applications, and their own Profile. Only Admin sees Staff; entering `/staff` as another role returns to Dashboard, and staff APIs return `403`.
 4. As Admin, change a test user's role and verify the new access on the next request. Deactivate a test user and verify their existing session ends and sign-in is rejected. The workspace always retains at least one active Admin.
@@ -44,13 +20,13 @@ docker compose -p morrow-dev -f compose.dev.yaml down
 
 For a clean local database, `pnpm test:phase1` runs an HTTP integration check across all four roles, invitations, access denial, reset, deactivation, logout, and health. It creates and removes its test workspace and must only be run against the documented disposable local database.
 
-There is no email provider configured, so the app **does not send invite or password-reset emails**. Invitations and Admin-generated reset links are shown for copying instead. Do not paste those links into public channels.
+Share invitation and Admin-generated reset links directly with their named recipient. Candidate rejection uses a separate managed-email workflow.
 
 ## Stage 2 review
 
-Apply the tracked Drizzle migration with `pnpm db:migrate`, then launch `pnpm dev`. Staff sign in at `/login`; the public careers page is `/careers` and does not require a staff account.
+From the prepared app, staff sign in at `/login`; the public careers page is `/careers` and does not require a staff account.
 
-1. As Admin or Recruiter, open **Jobs**, create a job with its department, location, employment type, remote setting, description, hiring manager, and any Interviewers. Edit it, publish it, close it, and reopen it. The Jobs list supports status filtering and links to the job's applications.
+1. As Admin or Recruiter, open **Jobs**, create a job with its department, location, employment type, remote setting, description, and any assigned Hiring Manager or Interviewers. A Hiring Manager is optional. Edit it, publish it, close it, and reopen it. The Jobs list supports status filtering and links to the job's applications.
 2. Sign in as the assigned Hiring Manager and Interviewer. Confirm each sees only assigned jobs and related applications. Try job create/edit/status APIs as either role; they must return `403`.
 3. Open `/careers` in a logged-out browser. Confirm only Published jobs appear. Open a Draft URL directly and confirm it is not found; open a Closed job URL and confirm the “no longer accepting applications” message.
 4. Submit a PDF and a real DOCX. Also try a renamed non-document file, an empty file, a file larger than 5 MB, and a second application with the same email/job. Errors should be clear and preserve the typed form fields. The same email can apply to a different job.
@@ -102,7 +78,7 @@ Resume bytes are stored in PostgreSQL in the `application.resume_data` column. I
 
 ## Database and deployment notes
 
-All recruiting-domain tables include `workspace_id`; application-to-job, application-to-candidate, job-to-assignment, and related domain links enforce matching workspace IDs; placeholder future-domain tables do not provide interview, scorecard or offer workflows. Same-job duplicate applications are prevented by a database uniqueness constraint on workspace, job, and normalized applicant email. Staff membership is unique to the one workspace. The migration is generated and tracked by Drizzle; Better Auth tables are generated by the pinned `auth` CLI. Do not hand-edit Better Auth's schema or use `auth migrate`.
+All recruiting-domain tables include `workspace_id`; application-to-job, application-to-candidate, job-to-assignment, and related domain links enforce matching workspace IDs; placeholder future-domain tables do not provide interview, scorecard or offer workflows. Same-job duplicate applications are prevented by a database uniqueness constraint on workspace, job, and normalized applicant email. Staff membership is unique to the one workspace. Drizzle migrations preserve the existing staff IDs and records used by Morrow’s role checks. The native tenant manages staff passwords.
 
 Local Docker PostgreSQL checks prove local connectivity/migration only. They do not prove Neon provisioning or a production deployment. The production recipe declares provisioned Neon `DATABASE_URL`, provisioned public-origin `BETTER_AUTH_URL`, generated `BETTER_AUTH_SECRET` with `provider: null`, the public `/api/health` probe, and the `nextjs-drizzle` migration profile. Production migrations run as a separate deployment step, never during build or startup.
 

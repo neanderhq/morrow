@@ -119,6 +119,7 @@ try {
   assert.ok(resetToken);
   const passwordUpdate = await call('/api/auth/reset-password', { method: 'POST', body: { token: resetToken, newPassword } });
   assert.equal(passwordUpdate.response.status, 200, JSON.stringify(passwordUpdate.json));
+  assert.equal((await call("/api/profile", { cookie: sessions.get("recruiter") })).response.status, 401);
   assert.equal((await signIn(accounts[1], password)).response.status, 401);
   assert.equal((await signIn(accounts[1], newPassword)).response.status, 200);
   assert.notEqual((await call('/api/auth/reset-password', { method: 'POST', body: { token: resetToken, newPassword: password } })).response.status, 200);

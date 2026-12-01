@@ -1,9 +1,9 @@
 import { eq, sql } from "drizzle-orm";
-import { getAuth } from "../../../server/auth";
+import { enrollPassword, enrollmentId } from "../../../server/auth";
 import { getDb } from "../../../server/db";
 import { sameOrigin } from "../../../server/http";
 import { validEmail, validPassword } from "../../../server/security";
-import { memberships, workspaces } from "../../../server/schema";
+import { memberships, user, workspaces } from "../../../server/schema";
 
 export async function GET() {
   const [workspace] = await getDb().select({ id: workspaces.id }).from(workspaces).limit(1);
@@ -13,10 +13,10 @@ export async function GET() {
 export async function POST(request: Request) {
   if (!sameOrigin(request)) return Response.json({ error: "Request origin was not accepted." }, { status: 403 });
   const body = await request.json().catch(() => null) as { workspaceName?: string; name?: string; email?: string; password?: string } | null;
-  const workspaceName = body?.workspaceName?.trim();
-  const name = body?.name?.trim();
-  const email = body?.email?.trim().toLowerCase();
-  const password = body?.password ?? "";
+  const workspaceName = typeof body?.workspaceName === "string" ? body.workspaceName.trim() : "";
+  const name = typeof body?.name === "string" ? body.name.trim() : "";
+  const email = typeof body?.email === "string" ? body.email.trim().toLowerCase() : "";
+  const password = typeof body?.password === "string" ? body.password : "";
   if (!workspaceName || workspaceName.length > 120 || !name || name.length > 120 || !email || !validEmail(email)) {
     return Response.json({ error: "Enter a workspace name, your name, and a valid email address." }, { status: 400 });
   }
@@ -27,9 +27,11 @@ export async function POST(request: Request) {
       await tx.execute(sql`select pg_advisory_xact_lock(hashtext('recruiting_workspace_bootstrap'))`);
       const [existing] = await tx.select({ id: workspaces.id }).from(workspaces).where(eq(workspaces.singletonKey, "primary")).limit(1);
       if (existing) throw new Error("Workspace setup has already been completed. Sign in instead.");
-      const signedUp = await getAuth().api.signUpEmail({ body: { name, email, password } });
+      const identity = { id: enrollmentId("bootstrap", email), email, name };
+      await enrollPassword(identity, password);
+      await tx.insert(user).values(identity);
       const [workspace] = await tx.insert(workspaces).values({ name: workspaceName }).returning({ id: workspaces.id });
-      await tx.insert(memberships).values({ workspaceId: workspace.id, userId: signedUp.user.id, role: "admin" });
+      await tx.insert(memberships).values({ workspaceId: workspace.id, userId: identity.id, role: "admin" });
     });
     return Response.json({ success: true, message: "Workspace created. Sign in with your new Admin account." }, { status: 201 });
   } catch (error) {

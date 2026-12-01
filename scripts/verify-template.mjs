@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { mkdtemp, writeFile, rm, mkdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -12,7 +12,10 @@ import pg from 'pg';
 import { makePdf, makeDocx } from './fixtures/resume.mjs';
 import { checkBrowserJourneys } from './check-browser-journeys.mjs';
 import { checkNextRecruiting } from './check-next-recruiting.mjs';
-import { checkRejectionDelivery, controlledEmailProvider, fixtureCredential, fixturePort, fixtureSender } from './check-rejection-delivery.mjs';
+import { checkRejectionDelivery, controlledEmailProvider, fixtureConfigurationSet, fixturePort, fixtureSender } from './check-rejection-delivery.mjs';
+
+import { startAuthEmulator } from "./test-native-auth.mjs";
+import { checkCompanyFirstUse } from "./check-company-first-use.mjs";
 
 const exec = promisify(execFile);
 const JOB = 'b1000000-0000-4000-8000-000000000001';
@@ -32,7 +35,7 @@ async function main() {
   assert.ok(['127.0.0.1', 'localhost'].includes(new URL(databaseUrl).hostname));
   const directory = await mkdtemp(join(tmpdir(), 'morrow-check-')), name = `morrow-check-${randomUUID().slice(0, 12)}`;
   const db = new pg.Client({ connectionString: databaseUrl });
-  let browser, connected = false;
+  let browser, emulator, connected = false;
   const names = [];
   async function ready(url) {
     for (let attempt = 0; attempt < 120; attempt++) {
@@ -45,7 +48,8 @@ async function main() {
     const runtimeDb = new URL(connection);
     if (process.platform === 'darwin') runtimeDb.hostname = 'host.docker.internal';
     const file = join(directory, `${containerName}.env`);
-    await writeFile(file, `DATABASE_URL=${runtimeDb.href}\nBETTER_AUTH_URL=${url}\nBETTER_AUTH_SECRET=${secret}\n${extraEnvironment}`, { mode: 0o644 });
+    const authEnv = Object.entries(emulator.containerEnvironment).map(([key, value]) => `${key}=${value}`).join('\n');
+    await writeFile(file, `DATABASE_URL=${runtimeDb.href}\nBETTER_AUTH_URL=${url}\nBETTER_AUTH_SECRET=${secret}\n${authEnv}\n${extraEnvironment}`, { mode: 0o644 });
     const port = new URL(url).port || 80;
     const network = process.platform === 'linux' ? ['--network', 'host', '--env', `PORT=${port}`] : ['--publish', `127.0.0.1:${port}:8080`];
     await exec('docker', ['run', '--detach', '--name', containerName, '--mount', `type=bind,src=${file},dst=/run/secrets/neander_environment,readonly`, ...network, image], { timeout: 60000 });
@@ -53,6 +57,7 @@ async function main() {
   }
   async function json(response, status = 200) { assert.equal(response.status(), status, await response.text()); return response.json(); }
   try {
+    emulator = await startAuthEmulator();
     await db.connect(); connected = true;
     await start(name, origin.origin, databaseUrl);
     const snapshot = (await db.query('SELECT id,title,state FROM job ORDER BY id')).rows;
@@ -66,11 +71,28 @@ async function main() {
     browser = await chromium.launch();
     const context = await browser.newContext({ viewport: { width: 1500, height: 1000 } }), page = await context.newPage();
     page.setDefaultTimeout(20000);
+    const otherPassword = 'Fictional-OtherTenant-Password!';
+    await emulator.otherAuth.createUser({ uid: 'morrow-demo-admin', email: 'admin@morrow.test', password: otherPassword });
+    await emulator.auth.createUser({ uid: 'morrow-fixture-without-member', email: 'no-membership@morrow.test', password });
+    for (const [email, deniedPassword] of [['admin@morrow.test', otherPassword], ['no-membership@morrow.test', password]]) {
+      assert.equal((await context.request.post(origin.href + 'api/auth/sign-in/email', {
+        headers: { origin: origin.origin, 'x-forwarded-for': '2001:db8:' + randomUUID().slice(0, 4) + ':1234::1' },
+        data: { email, password: deniedPassword },
+      })).status(), 401);
+    }
     await page.goto(origin.origin); assert.match(await page.title(), /Morrow/);
     await page.getByLabel('Email address', { exact: true }).fill('admin@morrow.test');
     await page.getByLabel('Password', { exact: true }).fill(password);
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
     await page.getByRole('heading', { name: 'Good to see you, Avery', exact: true }).waitFor();
+    assert.equal((await emulator.auth.getUser('morrow-demo-admin')).email, 'admin@morrow.test');
+    assert.equal((await db.query("SELECT password FROM account WHERE user_id='morrow-demo-admin'")).rows[0].password, null);
+    const cookie = (await context.cookies()).find((item) => item.name === 'morrow_session');
+    const stored = (await db.query("SELECT token FROM session WHERE user_id='morrow-demo-admin'")).rows[0];
+    assert.equal(stored.token, createHash('sha256').update(cookie.value).digest('hex'));
+    await emulator.auth.updateUser('morrow-demo-admin', { disabled: true });
+    assert.equal((await context.request.get(origin.origin + '/api/profile')).status(), 401);
+    await emulator.auth.updateUser('morrow-demo-admin', { disabled: false });
     const capture = process.env.MORROW_CAPTURE_DIRECTORY;
     if (capture) { await mkdir(join(capture, 'screenshots'), { recursive: true }); await page.screenshot({ path: join(capture, 'thumbnail.png') }); }
     await page.goto(`${origin.origin}/jobs`);
@@ -154,9 +176,9 @@ async function main() {
     const emailName = name + '-email';
     const fixtureEndpoint = 'http://127.0.0.1:' + fixturePort;
     const fixtureEnv = [
-      'MORROW_TEST_EMAIL_ENDPOINT=' + fixtureEndpoint + '/emails',
-      'MORROW_RESEND_API_KEY=' + fixtureCredential,
-      'MORROW_EMAIL_FROM=' + fixtureSender, '',
+      'MORROW_TEST_EMAIL_ENDPOINT=' + fixtureEndpoint,
+      'AWS_SES_CONFIGURATION_SET=' + fixtureConfigurationSet,
+      'AWS_REGION=us-east-1', 'NEANDER_EMAIL_FROM=' + fixtureSender, '',
     ].join('\n');
     await start(emailName, emailOrigin.origin, databaseUrl, fixtureEnv);
     await exec('docker', ['exec', '-d', emailName, 'node', '-e', ...controlledEmailProvider]);
@@ -175,7 +197,6 @@ async function main() {
       await exec('docker', ['restart', emailName], { timeout: 60000 });
       await ready(emailOrigin.origin);
     });
-    await browser.close(); browser = undefined;
     // Exercise first-workspace bootstrap in a separate disposable database, retaining all phase1 assertions.
     const bootstrapName = `morrow_phase1_${randomUUID().replaceAll('-', '')}`;
     const bootstrapUrl = new URL(databaseUrl); bootstrapUrl.pathname = `/${bootstrapName}`;
@@ -186,6 +207,10 @@ async function main() {
       await run(process.execPath, ['.neander/migrate.mjs'], { env });
       await start(`${name}-bootstrap`, bootstrapOrigin.origin, bootstrapUrl.href);
       await run(process.execPath, ['scripts/check-phase1.mjs', bootstrapOrigin.origin], { env });
+      await checkCompanyFirstUse(browser, bootstrapOrigin.origin, null, async () => {
+        await exec('docker', ['restart', `${name}-bootstrap`], { timeout: 60000 });
+        await ready(bootstrapOrigin.origin);
+      });
     } finally {
       await exec('docker', ['rm', '--force', `${name}-bootstrap`], { timeout: 30000 }).catch(() => {});
       await db.query(`DROP DATABASE "${bootstrapName}" WITH (FORCE)`);
@@ -195,6 +220,7 @@ async function main() {
     await browser?.close();
     if (connected) await db.end();
     for (const container of names) await exec('docker', ['rm', '--force', container], { timeout: 30000 }).catch(() => {});
+    await emulator?.close();
     await rm(directory, { recursive: true, force: true });
   }
 }

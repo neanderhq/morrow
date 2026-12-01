@@ -15,24 +15,21 @@ dated record of rescheduling and cancellation. Use **Copy interview details** to
 share the current details manually. Morrow has no connected calendar or automated
 invite delivery.
 
-## Optional rejection email
+## Candidate rejection email
 
-The existing pipeline can reject an application without email. To enable the
-separate email workflow, the deployment operator sets both server-side values.
+Admins and Recruiters can reject without email or prepare a job-specific message
+and explicitly dispatch it. Neander provides the project sender, region,
+configuration set and scoped AWS credentials to the Web container. Morrow calls
+[Amazon SES SendEmail](https://docs.aws.amazon.com/ses/latest/APIReference-V2/API_SendEmail.html).
+The app uses the recipient from the selected application and lists the sender
+before dispatch.
 
-- `MORROW_RESEND_API_KEY` is a Resend key with sending access. Store it as a deployment secret.
-- `MORROW_EMAIL_FROM` is an email address on a verified domain that the operator controls.
-
-Admins and Recruiters can prepare a decision for one application, review the
-stored message and explicitly dispatch it. Restoring the application cancels
-unclaimed email. The application distinguishes provider acceptance, definite
-failure, and an uncertain outcome. A definite failure permits an explicit retry.
-For an uncertain outcome, check the provider dashboard. The in-app history
-contains the exact submission time and, following provider acceptance, the
-provider’s message ID. Verify delivery via your own test inbox when configuring a
-sender. Automated sends, bulk sends, webhooks and inbox sync are outside this
-workflow.
-
-See the Resend [send API](https://resend.com/docs/api-reference/emails/send-email)
-and [idempotency](https://resend.com/docs/dashboard/emails/idempotency-keys)
-documentation. Deployment and test credentials belong outside Git.
+Restoring the application cancels an unclaimed message. Morrow claims a message
+in PostgreSQL before sending and records the provider's ID if SES accepts it.
+SES acceptance confirms submission to the provider. Inbox delivery is a separate
+outcome. When SES definitively refuses a request, the operator can explicitly
+retry. If the result is uncertain, confirm delivery before taking another action.
+Updates of the managed sender apply at dispatch only to unopened work and
+definitively refused messages. The original sender stays on accepted and
+uncertain records. Bulk or automated sends, webhooks and inbox sync are outside
+scope.

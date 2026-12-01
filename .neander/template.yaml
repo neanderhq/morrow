@@ -6,7 +6,7 @@ description: |
 
   Publish jobs to a public careers page, accept PDF and DOCX applications, and review candidates through role-scoped stages, notes, and audit history. Private resumes are stored in PostgreSQL.
 
-  Assign versioned interview scorecards, record agreed interview times with a time zone, and copy details for manual sharing. Recruiters can prepare a rejection for one application and optionally send it with a verified Resend sender.
+  Assign versioned interview scorecards, record agreed interview times with a time zone, and copy details for manual sharing. Recruiters can prepare a rejection for one application and send it using Neander-managed email, or reject without email.
 
   The sample workspace uses fictional data. Staff invitations and password reset links are shared manually.
 category: People & HR
@@ -19,7 +19,7 @@ features:
   - Per-application stages, history and team notes
   - Versioned interview rubrics, private drafts and submitted scorecards
   - Manual interviews with time zones, rescheduling, cancellation and copyable details
-  - Optional application-specific rejection email with provider status
+  - Application-specific rejection email with provider status
   - Admin audit with actor, date filters and pagination
 included:
   - Morrow recruiting workspace and public careers pages
@@ -27,7 +27,7 @@ included:
   - Fictional staff, jobs, candidates and sample PDF resumes
   - Manual invitation and reset-link workflow
   - Interview scorecards and manual scheduling
-  - Rejection email preview and optional Resend sender configuration
+  - Rejection email preview and Neander-managed delivery
 thumbnail: .neander/thumbnail.png
 screenshots:
   - .neander/screenshots/interview-scorecards.png

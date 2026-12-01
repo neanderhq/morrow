@@ -1,5 +1,5 @@
 import { Client } from 'pg';
-import { hashPassword } from 'better-auth/crypto';
+import { hashFixturePassword } from "../server/legacy-password.ts";
 import { makePdf } from './fixtures/resume.mjs';
 
 const password = process.env.DEMO_PASSWORD;
@@ -21,7 +21,7 @@ try {
     await db.query('COMMIT');
     console.log('Existing workspace preserved; no accounts, passwords or recruiting records changed.');
   } else {
-    const hashed = await hashPassword(password);
+    const hashed = await hashFixturePassword(password);
     await db.query('INSERT INTO workspace (id,name) VALUES ($1,$2)', [workspace,'Morrow Demo']);
     for (const [id,name,email,role] of staff) {
       await db.query('INSERT INTO "user" (id,name,email,email_verified) VALUES ($1,$2,$3,true)', [id,name,email]);

@@ -21,7 +21,10 @@ and builds standalone output. Build and health require no application credential
   and Docker bases.
 
 `pnpm test:production` and `pnpm test:template` use the same built-image smoke suite.
-CI supplies synthetic secrets and Chromium. The built-image suite also checks
+CI supplies synthetic fixture secrets and Chromium. The suite starts the official
+Firebase Auth emulator and a disposable local SES API receiver. It drives first
+company setup, candidate submission and interview review against an empty migrated
+database. It also checks
 long staff and job labels at 375 px, job editor focus and draft creation, and
 resume error recovery through the public application form.
 

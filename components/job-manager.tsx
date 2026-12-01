@@ -9,6 +9,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import { copyTextToClipboard } from "@/lib/copy-to-clipboard";
 import type { StaffRole } from "../server/policy";
 
 type Job = {
@@ -121,7 +122,7 @@ export function JobManager({ role }: { role: StaffRole }) {
       const response = await fetch(draft.id ? `/api/jobs/${draft.id}` : "/api/jobs", {
         method: draft.id ? "PATCH" : "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(draft),
+        body: JSON.stringify({ ...draft, hiringManagerId: draft.hiringManagerId || null }),
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Job could not be saved.");
@@ -170,6 +171,14 @@ export function JobManager({ role }: { role: StaffRole }) {
     }
   }
 
+  async function copyApplicationLink(job: Job) {
+    setError("");
+    setMessage("");
+    const url = new URL(`/careers/${job.id}`, window.location.origin).href;
+    if (await copyTextToClipboard(url)) setMessage("Application link copied.");
+    else setError("Copy was blocked. Open the public posting and copy the address from your browser.");
+  }
+
   return <div className="grid min-w-0 grid-cols-1 gap-6">
     <header className="flex flex-wrap items-end justify-between gap-4">
       <div><h1>Jobs</h1><p className="mt-2 text-muted-foreground">Open roles, hiring teams, and applications in your workspace.</p></div>
@@ -202,7 +211,7 @@ export function JobManager({ role }: { role: StaffRole }) {
             <div className="grid gap-2"><Label htmlFor="job-department">Department</Label><Input id="job-department" maxLength={100} value={draft.department || ""} onChange={(event) => setDraft({ ...draft, department: event.target.value })} /></div>
             <div className="grid gap-2"><Label htmlFor="job-location">Location</Label><Input id="job-location" required maxLength={140} placeholder="City, State or country" value={draft.location} onChange={(event) => setDraft({ ...draft, location: event.target.value })} /></div>
             <div className="grid gap-2"><Label htmlFor="job-employment">Employment type</Label><select id="job-employment" className="h-10 w-full min-w-0 rounded-md border border-input bg-background px-3 text-sm" value={draft.employmentType} onChange={(event) => setDraft({ ...draft, employmentType: event.target.value as JobDraft["employmentType"] })}><option value="full_time">Full time</option><option value="part_time">Part time</option><option value="contract">Contract</option></select></div>
-            <div className="grid gap-2"><Label htmlFor="job-manager">Hiring manager</Label><select id="job-manager" required className="h-10 w-full min-w-0 rounded-md border border-input bg-background px-3 text-sm" value={draft.hiringManagerId || ""} onChange={(event) => setDraft({ ...draft, hiringManagerId: event.target.value })}><option value="">Choose a hiring manager</option>{managers.map((person) => <option key={person.id} value={person.id}>{person.name} ({person.email})</option>)}</select></div>
+            <div className="grid gap-2"><Label htmlFor="job-manager">Hiring manager</Label><select id="job-manager" aria-describedby="job-manager-help" className="h-10 w-full min-w-0 rounded-md border border-input bg-background px-3 text-sm" value={draft.hiringManagerId || ""} onChange={(event) => setDraft({ ...draft, hiringManagerId: event.target.value })}><option value="">Unassigned</option>{managers.map((person) => <option key={person.id} value={person.id}>{person.name} ({person.email})</option>)}</select><p id="job-manager-help" className="text-xs text-muted-foreground">Optional. You can assign an active Hiring Manager later.</p></div>
             <label className="flex min-h-10 items-center gap-3 text-sm"><input type="checkbox" checked={draft.remote} onChange={(event) => setDraft({ ...draft, remote: event.target.checked })} />Remote option</label>
           </div>
           <fieldset className="grid min-w-0 gap-2"><legend className="mb-2 text-sm font-medium">Interviewers assigned to this job</legend><div className="grid gap-2 sm:grid-cols-2">{interviewers.length ? interviewers.map((person) => <label key={person.id} className="flex min-w-0 flex-wrap items-center gap-2 text-sm"><input type="checkbox" checked={draft.interviewerIds.includes(person.id)} onChange={(event) => setDraft({ ...draft, interviewerIds: event.target.checked ? [...draft.interviewerIds, person.id] : draft.interviewerIds.filter((id) => id !== person.id) })} />{person.name} <span className="min-w-0 wrap-anywhere text-muted-foreground">{person.email}</span></label>) : <p className="text-sm text-muted-foreground">Invite an Interviewer in Staff before assigning one.</p>}</div></fieldset>
@@ -221,6 +230,10 @@ export function JobManager({ role }: { role: StaffRole }) {
         {job.state === "draft" && <Button type="button" size="sm" onClick={() => void transition(job, "publish")} disabled={pendingJob === job.id}>Publish</Button>}
         {job.state !== "closed" && <Button type="button" size="sm" variant="outline" onClick={() => void transition(job, "close")} disabled={pendingJob === job.id}>Close</Button>}
         {job.state === "closed" && <Button type="button" size="sm" onClick={() => void transition(job, "reopen")} disabled={pendingJob === job.id}>Reopen</Button>}
+        {job.state === "published" && <>
+          <Button variant="outline" size="sm" asChild><Link href={`/careers/${job.id}`} target="_blank" rel="noopener">Open public posting</Link></Button>
+          <Button type="button" size="sm" variant="outline" onClick={() => void copyApplicationLink(job)}>Copy application link</Button>
+        </>}
       </> : <Link className="text-sm text-primary underline-offset-4 hover:underline" href={`/applications?job=${job.id}`}>View applications</Link>}</div></CardContent></Card>)}</div>}
 
     {role === "admin" && <section className="grid gap-3 border-t pt-6"><div className="flex flex-wrap items-start justify-between gap-3"><div><h2 className="text-xl">Recent audit activity</h2><p className="mt-1 text-sm text-muted-foreground">Job changes and new applications, recorded with an actor and time.</p></div><Link className="text-sm font-medium text-primary underline-offset-4 hover:underline" href="/audit">View full Audit</Link></div>{events.length ? <div className="divide-y rounded-lg border">{events.slice(0, 20).map((event) => <div key={event.id} className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-sm"><span className="min-w-0 wrap-anywhere"><strong className="font-medium">{event.actorName || "Candidate"}</strong> · {event.action.replaceAll(".", " ")}{typeof event.details.title === "string" ? ` · ${event.details.title}` : typeof event.details.jobTitle === "string" ? ` · ${event.details.jobTitle}` : ""}{typeof event.details.applicantEmail === "string" ? ` · ${event.details.applicantEmail}` : ""}</span><time className="text-muted-foreground" dateTime={event.createdAt}>{new Date(event.createdAt).toLocaleString()}</time></div>)}</div> : <p className="text-sm text-muted-foreground">No recruiting activity recorded yet.</p>}</section>}

@@ -8,7 +8,7 @@ increments Stages 1–4; these are not later product phases. Placeholder schema
 tables do not establish implemented features.
 
 Structured interview feedback and manual scheduling are available in application detail.
-Candidate rejection email requires an optional verified Resend sender.
+Candidate rejection dispatch requires the Neander-managed email binding.
 The template otherwise requires no delivery account. See [recruiting workflows](recruiting-workflows.md).
 Tasks and reminders, offers and approvals, reporting, CSV export, retention and
 Google or Microsoft calendar integrations remain outside scope.

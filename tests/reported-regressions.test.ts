@@ -7,7 +7,6 @@ import { resetCompletionFeedback } from "../server/reset-feedback.ts";
 import { canManageStaff, isHiringManagerAssignment, requiresHiringManagerReassignment } from "../server/policy.ts";
 import { createActionToken, decryptActionToken, encryptActionToken, hashActionToken, invitationLinksForAdmin } from "../server/security.ts";
 import { invalidLoginResponse, INVALID_LOGIN_MESSAGE } from "../server/auth-feedback.ts";
-import { passwordResetSessionSettings } from "../server/auth-settings.ts";
 import { nextJobReopenState, nextJobState } from "../server/job-lifecycle.ts";
 import { applicationStageConfirmation, noteDeletionConfirmation, staffRoleChangeConfirmation } from "../server/confirmations.ts";
 import { candidateProfileName, parseCandidateSearch } from "../server/recruiting-validation.ts";
@@ -102,10 +101,6 @@ test("changing a Hiring Manager's role is blocked until assigned jobs are reassi
   assert.equal(isHiringManagerAssignment("interviewer", "manager-1", "manager-1"), false);
   assert.match(staffRoleChangeConfirmation("Alex", "hiring_manager", "interviewer") ?? "", /Reassign this person's jobs/);
   assert.match(staffRoleChangeConfirmation("Alex", "recruiter", "interviewer") ?? "", /Change Alex's role to Interviewer/);
-});
-
-test("password reset revokes existing sessions", () => {
-  assert.equal(passwordResetSessionSettings.revokeSessionsOnPasswordReset, true);
 });
 
 test("job reopen restores Draft or Published instead of publishing every closed job", () => {
