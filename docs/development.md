@@ -1,51 +1,31 @@
 # Development
 
-Morrow uses Next.js App Router, React/TypeScript, Better Auth, Drizzle and
-PostgreSQL. Routes live in `app/`, UI in `components/`, authorization and database
-services in `server/`, and committed SQL/metadata in `drizzle/`.
-`project.json` records repository identity; deployment belongs to the recipe.
+Morrow uses Next.js App Router, React, Shadcn 1.0.0, Drizzle, PostgreSQL, tenant-scoped
+Firebase Auth and SES. The supported target is Neander.
 
-Use Node 24.22.3 and pnpm 11.18.0. Install locked packages with
-`pnpm install --frozen-lockfile`; policy checks need Python 3 and
-`PyYAML==6.0.3`. Copy `.env.example` to ignored `.env.local` and fill local values.
-Generate unique `BETTER_AUTH_SECRET` and `DEMO_PASSWORD`; never reuse production
-credentials. The configured origin must match the browser URL exactly.
+Use Node and pnpm as pinned in `mise.toml` and `package.json`.
+`pnpm install --frozen-lockfile` installs project and verification dependencies.
+`pnpm verify` checks the source and builds the production entry point. Neander
+Preview prepares the services and applies committed migrations. Run the existing
+production suite with an explicitly isolated test database and the configured
+built image. It allocates an official Firebase Auth emulator and a local SES
+receiver. See [testing](testing.md) for the fixture commands.
 
-Start only your own opt-in database with an explicit Compose project/file:
-`docker compose -p morrow-dev -f compose.dev.yaml up -d --wait`. Its named volume
-is persistent. Check port availability and preserve existing volumes. Never use
-an existing customer workspace as a fixture.
+`.neander/compose.yaml` is the runtime contract. The existing
+`BETTER_AUTH_URL` and `BETTER_AUTH_SECRET` binding names retain the public origin
+and invitation-key continuity of existing installations. The runtime uses
+Firebase for authentication. Existing credential hashes are recognized once to
+enroll the same staff ID into the provisioned tenant. The app then clears the
+old hash. Previously issued password reset links retain their expiry and can
+set the new password once through Firebase. Use separately scoped preview,
+published and verification services.
+Never point a local test at a deployed app's database or native auth tenant.
 
-| Command | Purpose |
-| --- | --- |
-| `pnpm dev` | Local Next.js server at `http://127.0.0.1:3000` |
-| `pnpm check` | TypeScript checks |
-| `pnpm test` | Existing policy, recruiting, HTTP, upload, audit and regression units |
-| `pnpm test:policy` | Technical repository and public CI contract |
-| `pnpm build` | Standalone production build |
-| `pnpm verify` | Source tests, policy and build |
-| `pnpm db:migrate` | Apply committed Drizzle migrations |
-| `pnpm db:seed` | Fictional demo initialization; explicit environment required |
-| `pnpm test:production` | Built-image/database/browser verification |
+Run the tracked migration recipe on any fixture database before starting the
+app. Omit the fictional seed to evaluate real first use from the root. Apply
+schema changes through Drizzle with tracked migrations. The existing auth table
+DDL is retained so memberships, invitations and audit records keep their IDs.
 
-The migration convenience command reads `.env.local` if present. The seed expects
-environment variables; locally run
-`node --env-file=.env.local --experimental-strip-types scripts/seed-template.ts`.
-Use [setup and permissions](phase-1-setup.md) for empty-database Admin bootstrap
-and role checks. [Limitations](limitations.md) describe operational boundaries.
-
-Better Auth's schema is generated with the pinned `auth` CLI and exported from
-`server/schema.ts`; generate/review Drizzle migrations with metadata. Do not
-hand-author auth tables or use `auth migrate` with the Drizzle adapter. Migrations
-are separate from image build/startup; `/api/health` and builds remain
-credential-free. Read [deployment contract](deployment-contract.md) and installed
-Next.js documentation before modifying those boundaries.
-
-Keep authorization in server code. Private records and resumes require active
-membership and workspace/job access; cookie mutations require the configured
-Origin. Render untrusted text safely, preserve document validation and private
-download headers, and never log credentials, tokens or applicant documents.
-
-PRs require policy/app/runtime/security checks and maintainer/code-owner review.
-Public CI uses SHA-pinned Actions, read-only permissions and no retained checkout
-credentials or cloud secrets. Tests never configure real delivery/provider keys.
+The supplied local PostgreSQL Compose file is a development fixture. If you use
+it, choose an unused loopback port and a unique Compose project name. Use the
+explicit file and remove only resources from your own disposable run.

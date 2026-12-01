@@ -17,47 +17,32 @@ The MIT-licensed app is independent of Greenhouse and has no affiliation with it
 - Candidate/application search and filters, per-application stages, stage history
   and staff notes.
 - Admin audit activity with actor/time, filters and pagination.
+- Versioned interview scorecards, manual scheduling, and optional rejection email.
+  See [recruiting workflows](docs/recruiting-workflows.md).
 
-This is the delivered recruiting Phase 1. Interview scheduling, scorecards,
-tasks/reminders, offers/approvals, reporting/CSV/retention and external calendar or
-email-provider integrations are not implemented. See [limitations](docs/limitations.md)
+Tasks, reminders, offers, approvals, reporting, CSV export, retention and
+external calendar integrations remain outside scope. See [limitations](docs/limitations.md)
 before deploying for real applicants.
 
-## Run locally
+## Start recruiting
 
-Use Node **24.22.3**, pnpm **11.18.0**, Docker and PostgreSQL. Versions are in
-`mise.toml`; install dependencies with `pnpm install --frozen-lockfile`.
+Open the app in Neander Preview. On the first visit, set up your company and sign in
+as its first Admin. Create and publish a job, then use **Copy application link** in
+Jobs. Applicants can follow the public link without a staff account. Invite staff
+from **Staff** and share each link directly with its recipient. Assign an
+Interviewer to the job and then assign the scorecard from the application. A
+first job can be published before a Hiring Manager joins.
 
-```sh
-docker compose -p morrow-dev -f compose.dev.yaml up -d --wait
-cp .env.example .env.local
-```
-
-Fill the ignored `.env.local` with the local PostgreSQL URL, an exact
-`BETTER_AUTH_URL=http://127.0.0.1:3000`, a newly generated `BETTER_AUTH_SECRET` and
-`DEMO_PASSWORD`. The opt-in Compose service uses database/user `neander_dev` and
-development password `neander_dev_only` on loopback port `55432`; check for port
-conflicts first. These are development fixtures, never production credentials.
-
-```sh
-pnpm db:migrate
-node --env-file=.env.local --experimental-strip-types scripts/seed-template.ts
-pnpm dev
-```
-
-Open the configured origin and sign in as `admin@morrow.test` with your generated
-`DEMO_PASSWORD`. The fictional demo workspace has roles, jobs and candidates. A
-repeat seed preserves later edits and passwords. For an empty database without
-demo data, skip the seed and use the first-Admin setup screen.
-
-Run `pnpm verify` for source tests, repository policy and the production build.
-See [development](docs/development.md), [testing](docs/testing.md) and the
-[role matrix](docs/phase-1-setup.md#permission-matrix) for details.
+Use Node **24.22.3** and pnpm **11.18.0** for development. After installing the locked
+dependencies, `pnpm verify` runs source tests, policy checks and the build.
+`pnpm test:production` exercises the built image with isolated PostgreSQL, the
+official Firebase Auth emulator and a local SES fixture. See [development](docs/development.md)
+and [testing](docs/testing.md).
 
 ## Deploy and customize
 
-The canonical recipe is `.neander/compose.yaml`: managed PostgreSQL, the deployment
-origin, generated secrets and separately applied Drizzle migrations. Resume bytes
+The canonical recipe is `.neander/compose.yaml`: managed PostgreSQL, a Firebase Auth tenant, SES, the deployment origin, generated
+secrets and separately applied Drizzle migrations. Resume bytes
 are stored privately in PostgreSQL, not in a public bucket or container filesystem.
 The unprivileged standalone runtime exposes the public, database-free `/api/health`.
 
