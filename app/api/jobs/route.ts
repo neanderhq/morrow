@@ -71,11 +71,11 @@ export async function POST(request: Request) {
   const parsed = parseJobInput(body);
   if (!parsed.ok) return Response.json({ error: parsed.error }, { status: 400 });
   const db = getDb();
-  const ids = [parsed.data.hiringManagerId, ...parsed.data.interviewerIds];
+  const { hiringManagerId, interviewerIds } = parsed.data;
+  const ids = hiringManagerId ? [hiringManagerId, ...interviewerIds] : interviewerIds;
   const staff = await db.select({ userId: memberships.userId, role: memberships.role }).from(memberships)
     .where(and(eq(memberships.workspaceId, member.workspaceId), eq(memberships.active, true), inArray(memberships.userId, ids)));
-  const manager = staff.find((row) => row.userId === parsed.data.hiringManagerId);
-  if (!manager || manager.role !== "hiring_manager") return Response.json({ error: "Choose an active Hiring Manager from this workspace." }, { status: 400 });
+  if (hiringManagerId && !staff.some((row) => row.userId === hiringManagerId && row.role === "hiring_manager")) return Response.json({ error: "Choose an active Hiring Manager from this workspace." }, { status: 400 });
   if (parsed.data.interviewerIds.some((id) => !staff.some((row) => row.userId === id && row.role === "interviewer"))) {
     return Response.json({ error: "Choose only active Interviewers from this workspace." }, { status: 400 });
   }
@@ -91,7 +91,7 @@ export async function POST(request: Request) {
       hiringManagerId: parsed.data.hiringManagerId,
       createdBy: member.userId,
     }).returning({ id: jobs.id });
-    await tx.insert(jobAssignments).values([parsed.data.hiringManagerId, ...parsed.data.interviewerIds].map((userId) => ({
+    if (ids.length) await tx.insert(jobAssignments).values(ids.map((userId) => ({
       workspaceId: member.workspaceId, jobId: job.id, userId, assignedBy: member.userId,
     })));
     await tx.insert(auditEvents).values({

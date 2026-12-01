@@ -1,11 +1,14 @@
-import { toNextJsHandler } from "better-auth/next-js";
+import { createHash } from "node:crypto";
+import { isIP } from "node:net";
 import { and, eq } from "drizzle-orm";
-import { getAuth } from "../../../../server/auth";
+import { authenticateStaff, endSession, startSession } from "../../../../server/auth";
 import { invalidLoginResponse } from "../../../../server/auth-feedback";
+import { consumeRecruitingRequest } from "../../../../server/application-rate-limit";
 import { getDb } from "../../../../server/db";
-import { memberships, session, user } from "../../../../server/schema";
-
-const handlers = () => toNextJsHandler(getAuth());
+import { sameOrigin } from "../../../../server/http";
+import { validEmail, validPassword } from "../../../../server/policy";
+import { resetTokenKind } from "../../../../server/security";
+import { memberships, user } from "../../../../server/schema";
 
 function authPath(request: Request) {
   return new URL(request.url).pathname.replace(/^\/api\/auth/, "").replace(/\/$/, "");
@@ -16,37 +19,44 @@ function denied() {
 }
 
 export async function GET(request: Request) {
-  const path = authPath(request);
-  if (path !== "/get-session" && !path.startsWith("/reset-password/")) return denied();
-  return handlers().GET(request);
+  const match = /^\/reset-password\/([^/]+)$/.exec(authPath(request));
+  const origin = process.env.BETTER_AUTH_URL;
+  if (!origin || !match || !resetTokenKind(match[1])) return denied();
+  const location = new URL("/reset-password", origin);
+  location.searchParams.set("token", match[1]);
+  return new Response(null, { status: 303, headers: { Location: location.href, "Cache-Control": "no-store" } });
 }
 
 export async function POST(request: Request) {
+  if (!sameOrigin(request)) return Response.json({ message: "Request origin was not accepted." }, { status: 403 });
   const path = authPath(request);
-  let activeUserId: string | null = null;
-  let signInEmail: string | null = null;
-  if (path === "/sign-in/email") {
-    const body = await request.clone().json().catch(() => null) as { email?: string } | null;
-    const email = body?.email?.trim().toLowerCase();
-    if (!email) return Response.json({ message: "Enter a valid email and password." }, { status: 400 });
-    signInEmail = email;
-    const db = getDb();
-    const [active] = await db.select({ userId: memberships.userId }).from(memberships)
-      .innerJoin(user, eq(memberships.userId, user.id))
-      .where(and(eq(user.email, email), eq(memberships.active, true))).limit(1);
-    activeUserId = active?.userId ?? null;
+  if (path === "/sign-out") {
+    return Response.json({ success: true }, { headers: { "set-cookie": await endSession(request.headers) } });
   }
-  if (path !== "/sign-in/email" && path !== "/sign-out" && path !== "/reset-password") return denied();
-  const response = await handlers().POST(request);
-  if (path !== "/sign-in/email") return response;
-  if (response.status === 401) return invalidLoginResponse();
-  if (response.ok && !activeUserId) {
-    if (signInEmail) {
-      const db = getDb();
-      const [account] = await db.select({ id: user.id }).from(user).where(eq(user.email, signInEmail)).limit(1);
-      if (account) await db.delete(session).where(eq(session.userId, account.id));
+  if (path !== "/sign-in/email") return denied();
+  const body = await request.json().catch(() => null);
+  const email = typeof body?.email === "string" ? body.email.trim().toLowerCase() : "";
+  const password = typeof body?.password === "string" ? body.password : "";
+  try {
+    const address = request.headers.get("x-forwarded-for")?.split(",", 1)[0]?.trim() ?? "";
+    const clientKey = createHash("sha256").update("morrow:staff-login:").update(isIP(address) ? address : "unknown").digest("hex");
+    const limit = await consumeRecruitingRequest(clientKey, 3, 10_000);
+    if (!limit.accepted) {
+      return Response.json({ message: "Too many sign-in attempts. Wait a few seconds and try again." }, {
+        status: 429, headers: { "retry-after": String(limit.retryAfterSeconds) },
+      });
     }
-    return invalidLoginResponse();
+    if (!validEmail(email) || !validPassword(password)) return invalidLoginResponse();
+    const [staff] = await getDb().select({ id: user.id, name: user.name, email: user.email })
+      .from(user).innerJoin(memberships, eq(memberships.userId, user.id))
+      .where(and(eq(user.email, email), eq(memberships.active, true))).limit(1);
+    if (!staff) return invalidLoginResponse();
+    const token = await authenticateStaff(staff, password);
+    if (!token) return invalidLoginResponse();
+    return Response.json({ success: true }, {
+      headers: { "set-cookie": await startSession(staff.id, token.auth_time), "cache-control": "no-store" },
+    });
+  } catch {
+    return Response.json({ message: "Sign-in is temporarily unavailable. Try again shortly." }, { status: 503 });
   }
-  return response;
 }

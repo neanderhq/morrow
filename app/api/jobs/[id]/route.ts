@@ -20,10 +20,11 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
   const [existing] = await db.select({ id: jobs.id }).from(jobs)
     .where(and(eq(jobs.id, id), eq(jobs.workspaceId, member.workspaceId))).limit(1);
   if (!existing) return Response.json({ error: "Job not found." }, { status: 404 });
-  const userIds = [parsed.data.hiringManagerId, ...parsed.data.interviewerIds];
+  const { hiringManagerId, interviewerIds } = parsed.data;
+  const userIds = hiringManagerId ? [hiringManagerId, ...interviewerIds] : interviewerIds;
   const staff = await db.select({ userId: memberships.userId, role: memberships.role }).from(memberships)
     .where(and(eq(memberships.workspaceId, member.workspaceId), eq(memberships.active, true), inArray(memberships.userId, userIds)));
-  if (!staff.some((row) => row.userId === parsed.data.hiringManagerId && row.role === "hiring_manager")) {
+  if (hiringManagerId && !staff.some((row) => row.userId === hiringManagerId && row.role === "hiring_manager")) {
     return Response.json({ error: "Choose an active Hiring Manager from this workspace." }, { status: 400 });
   }
   if (parsed.data.interviewerIds.some((userId) => !staff.some((row) => row.userId === userId && row.role === "interviewer"))) {
@@ -41,7 +42,7 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
       updatedAt: new Date(),
     }).where(and(eq(jobs.id, id), eq(jobs.workspaceId, member.workspaceId)));
     await tx.delete(jobAssignments).where(and(eq(jobAssignments.workspaceId, member.workspaceId), eq(jobAssignments.jobId, id)));
-    await tx.insert(jobAssignments).values([parsed.data.hiringManagerId, ...parsed.data.interviewerIds].map((userId) => ({
+    if (userIds.length) await tx.insert(jobAssignments).values(userIds.map((userId) => ({
       workspaceId: member.workspaceId, jobId: id, userId, assignedBy: member.userId,
     })));
     await tx.insert(auditEvents).values({
