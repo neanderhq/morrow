@@ -1,6 +1,6 @@
 import { and, eq } from "drizzle-orm";
 import { headers } from "next/headers";
-import { getAuth } from "./auth";
+import { getSessionUserId } from "./auth";
 import { getDb } from "./db";
 import { memberships, user, workspaces } from "./schema";
 import type { StaffRole } from "./policy";
@@ -15,8 +15,8 @@ export type ActiveMember = {
 };
 
 export async function getMember(requestHeaders?: Headers): Promise<ActiveMember | null> {
-  const session = await getAuth().api.getSession({ headers: requestHeaders ?? await headers() });
-  if (!session) return null;
+  const userId = await getSessionUserId(requestHeaders ?? await headers());
+  if (!userId) return null;
   const db = getDb();
   const [member] = await db.select({
     userId: memberships.userId,
@@ -26,7 +26,7 @@ export async function getMember(requestHeaders?: Headers): Promise<ActiveMember 
     workspaceId: memberships.workspaceId,
     workspaceName: workspaces.name,
   }).from(memberships).innerJoin(workspaces, eq(memberships.workspaceId, workspaces.id)).innerJoin(user, eq(memberships.userId, user.id)).where(and(
-    eq(memberships.userId, session.user.id),
+    eq(memberships.userId, userId),
     eq(memberships.active, true),
   )).limit(1);
   return member ?? null;

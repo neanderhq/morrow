@@ -11,9 +11,9 @@ export function dashboardContent(role: StaffRole, { jobCount, staffCount }: Dash
     introduction: "Manage your team, jobs, and recruiting work from one place.",
     taskDescription: "Workspace setup and recruiting work for Admins.",
     tasks: [
+      { title: jobCount ? "Manage jobs" : "Create your first job", description: "Draft a role, publish it, and share the public application link.", href: "/jobs", complete: jobCount > 0 },
       { title: "Build your team", description: "Invite teammates and choose their roles.", href: "/staff", complete: staffCount > 1 },
       profileTask,
-      { title: "Manage jobs", description: "Create and maintain your workspace openings.", href: "/jobs", complete: jobCount > 0 },
     ],
   };
   if (role === "recruiter") return {
@@ -42,7 +42,7 @@ export function dashboardContent(role: StaffRole, { jobCount, staffCount }: Dash
     taskDescription: "Your assigned openings and interview applications.",
     tasks: [
       { title: "Review assigned jobs", description: "See the openings you are assigned to interview for.", href: "/jobs", complete: jobCount > 0 },
-      { title: "Review applications", description: "Prepare for interviews with candidates on your assigned jobs.", href: "/applications", complete: false },
+      { title: "Review applications", description: "Open a candidate on an assigned job to find your interview scorecard.", href: "/applications", complete: false },
       profileTask,
     ],
   };

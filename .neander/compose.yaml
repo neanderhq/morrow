@@ -11,6 +11,9 @@ secrets:
   neander_environment:
     file: /run/neander/secrets/neander_environment
 x-neander:
+  contract_version: 2
+  managed_services:
+    web: [auth, email]
   ingress:
     service: web
     port: 8080

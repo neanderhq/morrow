@@ -7,7 +7,6 @@ import { resetCompletionFeedback } from "../server/reset-feedback.ts";
 import { canManageStaff, isHiringManagerAssignment, requiresHiringManagerReassignment } from "../server/policy.ts";
 import { createActionToken, decryptActionToken, encryptActionToken, hashActionToken, invitationLinksForAdmin } from "../server/security.ts";
 import { invalidLoginResponse, INVALID_LOGIN_MESSAGE } from "../server/auth-feedback.ts";
-import { passwordResetSessionSettings } from "../server/auth-settings.ts";
 import { nextJobReopenState, nextJobState } from "../server/job-lifecycle.ts";
 import { applicationStageConfirmation, noteDeletionConfirmation, staffRoleChangeConfirmation } from "../server/confirmations.ts";
 import { candidateProfileName, parseCandidateSearch } from "../server/recruiting-validation.ts";
@@ -104,10 +103,6 @@ test("changing a Hiring Manager's role is blocked until assigned jobs are reassi
   assert.match(staffRoleChangeConfirmation("Alex", "recruiter", "interviewer") ?? "", /Change Alex's role to Interviewer/);
 });
 
-test("password reset revokes existing sessions", () => {
-  assert.equal(passwordResetSessionSettings.revokeSessionsOnPasswordReset, true);
-});
-
 test("job reopen restores Draft or Published instead of publishing every closed job", () => {
   assert.equal(nextJobState("draft", "close", null), "closed");
   assert.equal(nextJobReopenState("draft", "close"), "draft");
@@ -164,7 +159,9 @@ test("application submissions use independent signed browser identities and reje
   assert.equal(requestCounts.get(secondKey), 1);
 
   const missingIdentity = new Headers({ "x-forwarded-for": "203.0.113.9", "x-real-ip": "203.0.113.9", "cf-connecting-ip": "203.0.113.9" });
-  const invalidIdentity = new Headers({ cookie: `${APPLICATION_CLIENT_ID_COOKIE}=${firstIdentity.slice(0, -1)}0` });
+  const tamperedIdentity = `${firstIdentity.slice(0, -1)}${firstIdentity.endsWith("0") ? "1" : "0"}`;
+  assert.notEqual(tamperedIdentity, firstIdentity);
+  const invalidIdentity = new Headers({ cookie: `${APPLICATION_CLIENT_ID_COOKIE}=${tamperedIdentity}` });
   assert.equal(applicationSubmissionClientKey(missingIdentity, secret), null);
   assert.equal(applicationSubmissionClientKey(invalidIdentity, secret), null);
   assert.equal(verifyApplicationClientIdentity(firstIdentity, "different-secret"), null);
