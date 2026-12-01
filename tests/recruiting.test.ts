@@ -2,13 +2,16 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { isUuid, normalizeApplicantEmail, parseJobInput, validWebUrl } from "../server/recruiting-validation.ts";
 
-test("job details require assigned roles and valid required fields", () => {
+test("job details permit an unassigned manager and require valid job fields", () => {
   const valid = {
     title: "Senior Recruiter", department: "People", location: "Remote - US", employmentType: "full_time",
     remote: true, description: "Help us build a thoughtful recruiting team.",
     hiringManagerId: "c5c1b8f7-0edb-4fa3-ae2d-ea02415977d1", interviewerIds: [],
   };
   assert.deepEqual(parseJobInput(valid), { ok: true, data: valid });
+  const unassigned = parseJobInput({ ...valid, hiringManagerId: null });
+  assert.ok(unassigned.ok);
+  assert.equal(unassigned.data.hiringManagerId, null);
   assert.equal(parseJobInput({ ...valid, hiringManagerId: "user_01J8N4H7TQ9K3M2P" }).ok, true);
   assert.equal(parseJobInput({ ...valid, employmentType: "seasonal" }).ok, false);
   assert.equal(parseJobInput({ ...valid, remote: "yes" }).ok, false);

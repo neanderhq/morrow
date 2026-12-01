@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, type FormEvent } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { AlertCircle, CheckCircle2, Copy, LoaderCircle } from "lucide-react";
@@ -17,7 +17,7 @@ type MessageState = { type: "error" | "success"; text: string } | null;
 function Message({ value }: { value: MessageState }) {
   if (!value) return null;
   const Icon = value.type === "error" ? AlertCircle : CheckCircle2;
-  return <p role="status" className={`flex items-start gap-2 rounded-md border p-3 text-sm ${value.type === "error" ? "border-destructive/30 bg-destructive/5 text-destructive" : "border-success/30 bg-success/5 text-success"}`}><Icon className="mt-0.5 size-4 shrink-0" />{value.text}</p>;
+  return <p role={value.type === "error" ? "alert" : "status"} className={`flex items-start gap-2 rounded-md border p-3 text-sm ${value.type === "error" ? "border-destructive/30 bg-destructive/5 text-destructive" : "border-success/30 bg-success/5 text-success"}`}><Icon className="mt-0.5 size-4 shrink-0" />{value.text}</p>;
 }
 
 function Field({ id, label, type = "text", autoComplete, required = true }: { id: string; label: string; type?: string; autoComplete?: string; required?: boolean }) {
@@ -29,21 +29,31 @@ export function SetupForm() {
   const [message, setMessage] = useState<MessageState>(null);
   const [busy, setBusy] = useState(false);
 
-  async function submit(formData: FormData) {
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const fields = Object.fromEntries(new FormData(event.currentTarget));
     setBusy(true);
     setMessage(null);
-    const response = await fetch("/api/setup", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(Object.fromEntries(formData)) });
-    const result = await response.json();
-    setBusy(false);
-    if (!response.ok) return setMessage({ type: "error", text: result.error ?? "Setup could not be completed." });
-    setMessage({ type: "success", text: "Workspace ready. Sign in with your Admin account." });
-    setTimeout(() => router.push("/login"), 900);
+    try {
+      const response = await fetch("/api/setup", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(fields) });
+      const result = await response.json();
+      if (!response.ok) {
+        setMessage({ type: "error", text: result.error ?? "Setup could not be completed." });
+        return;
+      }
+      setMessage({ type: "success", text: "Workspace ready. Sign in with your Admin account." });
+      setTimeout(() => router.push("/login"), 900);
+    } catch {
+      setMessage({ type: "error", text: "The workspace could not be reached. Check your connection and try again." });
+    } finally {
+      setBusy(false);
+    }
   }
 
-  return <form action={submit} className="grid gap-5">
+  return <form onSubmit={submit} className="grid gap-5">
     <Field id="workspaceName" label="Company or workspace name" autoComplete="organization" />
     <div className="grid gap-4 sm:grid-cols-2"><Field id="name" label="Your name" autoComplete="name" /><Field id="email" label="Work email" type="email" autoComplete="email" /></div>
-    <div className="grid gap-2"><Label htmlFor="password">Password</Label><Input id="password" name="password" type="password" autoComplete="new-password" minLength={12} maxLength={128} required /><p className="text-xs text-muted-foreground">Use at least 12 characters. Your account becomes the workspace Admin.</p></div>
+    <div className="grid gap-2"><Label htmlFor="password">Password</Label><Input id="password" name="password" type="password" autoComplete="new-password" minLength={12} maxLength={128} aria-describedby="setup-password-hint" required /><p id="setup-password-hint" className="text-xs text-muted-foreground">Use at least 12 characters. Your account becomes the workspace Admin.</p></div>
     <Message value={message} />
     <Button type="submit" disabled={busy}>{busy && <LoaderCircle className="animate-spin" />}Create workspace</Button>
   </form>;
@@ -70,7 +80,7 @@ export function LoginForm() {
     <Field id="password" label="Password" type="password" autoComplete="current-password" />
     <Message value={message} />
     <Button type="submit" disabled={busy}>{busy && <LoaderCircle className="animate-spin" />}Sign in</Button>
-    <p className="text-sm leading-6 text-muted-foreground">Forgot your password? Ask your workspace Admin to create a secure reset link. This app does not send email.</p>
+    <p className="text-sm leading-6 text-muted-foreground">Forgot your password? Ask your workspace Admin to create a secure reset link. Your Admin shares the reset link with you.</p>
   </form>;
 }
 
@@ -90,7 +100,7 @@ export function InviteAcceptForm({ token, email }: { token: string; email: strin
     setTimeout(() => router.push("/login"), 900);
   }
 
-  return <form action={submit} className="grid gap-5"><div className="grid gap-2"><Label>Email address</Label><Input value={email} readOnly /></div><Field id="name" label="Your name" autoComplete="name" /><div className="grid gap-2"><Label htmlFor="password">Create password</Label><Input id="password" name="password" type="password" autoComplete="new-password" minLength={12} maxLength={128} required /><p className="text-xs text-muted-foreground">At least 12 characters.</p></div><Message value={message} /><Button type="submit" disabled={busy}>{busy && <LoaderCircle className="animate-spin" />}Accept invitation</Button></form>;
+  return <form action={submit} className="grid gap-5"><div className="grid gap-2"><Label htmlFor="invited-email">Email address</Label><Input id="invited-email" value={email} readOnly /></div><Field id="name" label="Your name" autoComplete="name" /><div className="grid gap-2"><Label htmlFor="password">Create password</Label><Input id="password" name="password" type="password" autoComplete="new-password" minLength={12} maxLength={128} required /><p className="text-xs text-muted-foreground">At least 12 characters.</p></div><Message value={message} /><Button type="submit" disabled={busy}>{busy && <LoaderCircle className="animate-spin" />}Accept invitation</Button></form>;
 }
 
 export function ResetPasswordForm({ token }: { token?: string }) {

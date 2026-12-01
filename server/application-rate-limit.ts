@@ -1,14 +1,18 @@
 import { lt, sql } from "drizzle-orm";
 import { getDb } from "./db";
 import { applicationSubmissionLimits } from "./schema";
-import { APPLICATION_SUBMISSION_LIMIT, APPLICATION_SUBMISSION_WINDOW_MS, shouldAcceptApplicationSubmission } from "./application-rate-limit-policy";
+import { APPLICATION_SUBMISSION_LIMIT, APPLICATION_SUBMISSION_WINDOW_MS } from "./application-rate-limit-policy";
 
 export { APPLICATION_SUBMISSION_LIMIT, APPLICATION_SUBMISSION_WINDOW_MS, applicationSubmissionClientKey, applicationClientIdentitySetCookie, issueApplicationClientIdentity, shouldAcceptApplicationSubmission, verifyApplicationClientIdentity } from "./application-rate-limit-policy";
 let nextCleanupAt = 0;
 
-export async function consumeApplicationSubmission(clientKeyHash: string, now = new Date()) {
+export function consumeApplicationSubmission(clientKeyHash: string, now = new Date()) {
+  return consumeRecruitingRequest(clientKeyHash, APPLICATION_SUBMISSION_LIMIT, APPLICATION_SUBMISSION_WINDOW_MS, now);
+}
+
+export async function consumeRecruitingRequest(clientKeyHash: string, requestLimit: number, windowMs: number, now = new Date()) {
   const db = getDb();
-  const resetBefore = new Date(now.getTime() - APPLICATION_SUBMISSION_WINDOW_MS);
+  const resetBefore = new Date(now.getTime() - windowMs);
   const [limit] = await db.insert(applicationSubmissionLimits).values({
     clientKeyHash,
     windowStartedAt: now,
@@ -17,7 +21,7 @@ export async function consumeApplicationSubmission(clientKeyHash: string, now = 
     target: applicationSubmissionLimits.clientKeyHash,
     set: {
       windowStartedAt: sql`case when ${applicationSubmissionLimits.windowStartedAt} <= ${resetBefore} then ${now} else ${applicationSubmissionLimits.windowStartedAt} end`,
-      requestCount: sql`case when ${applicationSubmissionLimits.windowStartedAt} <= ${resetBefore} then 1 else least(${applicationSubmissionLimits.requestCount} + 1, ${APPLICATION_SUBMISSION_LIMIT + 1}) end`,
+      requestCount: sql`case when ${applicationSubmissionLimits.windowStartedAt} <= ${resetBefore} then 1 else least(${applicationSubmissionLimits.requestCount} + 1, ${requestLimit + 1}) end`,
     },
   }).returning({ requestCount: applicationSubmissionLimits.requestCount, windowStartedAt: applicationSubmissionLimits.windowStartedAt });
 
@@ -30,7 +34,7 @@ export async function consumeApplicationSubmission(clientKeyHash: string, now = 
   }
 
   return {
-    accepted: shouldAcceptApplicationSubmission(limit.requestCount),
-    retryAfterSeconds: Math.max(1, Math.ceil((limit.windowStartedAt.getTime() + APPLICATION_SUBMISSION_WINDOW_MS - now.getTime()) / 1000)),
+    accepted: limit.requestCount <= requestLimit,
+    retryAfterSeconds: Math.max(1, Math.ceil((limit.windowStartedAt.getTime() + windowMs - now.getTime()) / 1000)),
   };
 }

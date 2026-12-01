@@ -10,7 +10,7 @@ const SIBLING = 'd1000000-0000-4000-8000-000000000005';
 
 export const fixturePort = 9183;
 export const fixtureSender = 'recruiting@morrow.test';
-export const fixtureCredential = 'morrow-fixture-disposable-runtime';
+export const fixtureConfigurationSet = 'morrow-fixture';
 
 // Executed in the network namespace of the built app container, on loopback.
 export const controlledEmailProvider = [String.raw`
@@ -18,28 +18,28 @@ const http = require('node:http');
 const attempts = [];
 const byRequest = new Map();
 http.createServer(async (req, res) => {
-  const send = (status, value) => {
-    res.writeHead(status, {'content-type': 'application/json'});
+  const send = (status, value, type) => {
+    res.writeHead(status, {'content-type': 'application/json', ...(type ? {'x-amzn-errortype': type} : {})});
     res.end(JSON.stringify(value));
   };
   if (req.url === '/stats' && req.method === 'GET') return send(200, attempts);
-  if (req.method !== 'POST' || req.url !== '/emails' || req.headers.authorization !== 'Bearer ' + process.argv[1])
-    return send(401, {name:'unauthorized'});
+  if (req.method !== 'POST' || req.url !== '/v2/email/outbound-emails' || !req.headers.authorization?.includes('Credential=morrow-fixture-key/'))
+    return send(403, {message:'Invalid fixture authority'}, 'AccessDeniedException');
   let raw = '';
   for await (const part of req) raw += part;
   const body = JSON.parse(raw);
-  const key = req.headers['idempotency-key'];
-  if (!key?.startsWith('morrow-rejection/') || body.from !== process.argv[2] ||
-      !body.to.every(x => /@candidate\.test$/.test(x)))
-    return send(400, {name:'validation_error'});
+  const key = body.EmailTags?.find(tag => tag.Name === 'MorrowRejectionId')?.Value;
+  if (!key || body.FromEmailAddress !== process.argv[1] || body.ConfigurationSetName !== 'morrow-fixture' ||
+      !body.Destination.ToAddresses.every(x => /@candidate\.test$/.test(x)))
+    return send(400, {message:'Invalid fixture message'}, 'BadRequestException');
   const previous = byRequest.get(key) || 0;
   byRequest.set(key, previous + 1);
   attempts.push({key, body});
-  if (body.subject === 'Fixture definite failure' && !previous) return send(422, {name:'validation_error'});
-  if (body.subject === 'Fixture uncertain outcome') return send(503, {name:'application_error'});
-  return send(200, {id:'fixture-provider-' + key.split('/')[1]});
-}).listen(Number(process.argv[3]), '127.0.0.1');
-`, fixtureCredential, fixtureSender, String(fixturePort)];
+  if (body.Content.Simple.Subject.Data === 'Fixture definite failure' && !previous) return send(400, {message:'Fixture refusal'}, 'MessageRejected');
+  if (body.Content.Simple.Subject.Data === 'Fixture uncertain outcome') return send(503, {message:'Fixture lost outcome'}, 'ServiceUnavailableException');
+  return send(200, {MessageId:'fixture-provider-' + key});
+}).listen(Number(process.argv[2]), '127.0.0.1');
+`, fixtureSender, String(fixturePort)];
 
 export async function checkRejectionDelivery(browser, origin, password, capture, providerAttempts, restart) {
   const admin = await signIn(browser, origin, 'admin@morrow.test', password);
@@ -90,9 +90,9 @@ export async function checkRejectionDelivery(browser, origin, password, capture,
     assert.equal((await json(await post(APPLICATION,{action:'send',id:queued.id},recruiter))).messages[0].status,'accepted');
     let attempts = await providerAttempts();
     assert.equal(attempts.length,1);
-    assert.equal(attempts[0].body.text,'Fictional candidate message from the built runtime.');
-    assert.deepEqual(attempts[0].body.to,['alex@candidate.test']);
-    assert.equal(attempts[0].body.from,fixtureSender);
+    assert.equal(attempts[0].body.Content.Simple.Body.Text.Data,'Fictional candidate message from the built runtime.');
+    assert.deepEqual(attempts[0].body.Destination.ToAddresses,['alex@candidate.test']);
+    assert.equal(attempts[0].body.FromEmailAddress,fixtureSender);
     await screen(page,email,'rejection-accepted-phone',capture);
     const desktopPage = await desktop.newPage();
     await desktopPage.goto(origin + '/applications/' + APPLICATION);

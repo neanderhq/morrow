@@ -8,7 +8,7 @@ import { isUuid } from "./recruiting";
 import { emailConfig, sendRejectionEmail } from "./rejection-provider";
 import { applicationStageHistory, applications, auditEvents, rejectionEmails, user } from "./schema";
 
-const interrupted = "The send was interrupted and may have reached the provider. Review the provider dashboard before taking any action.";
+const interrupted = "The send was interrupted and may have reached the provider. Confirm delivery before taking any action.";
 
 export async function rejectionState({ member, application }: ApplicationWorkspace) {
   const { workspaceId } = member;
@@ -109,13 +109,12 @@ export async function dispatchRejectionEmail(scope: ApplicationWorkspace, action
     if (outgoing.status === "accepted" || outgoing.status === "sending") return null;
     if (outgoing.status !== (action === "retry" ? "failed" : "queued"))
       return problem("This email is no longer available for that action.", 409);
-    if (outgoing.sender !== config.from) return problem("The configured sender changed. Restore the original sender before sending this email.", 409);
     const [current] = await tx.select({ stage: applications.stage }).from(applications)
       .where(and(eq(applications.workspaceId, workspaceId), eq(applications.id, application.id))).limit(1);
     if (current?.stage !== "rejected") return problem("The application was restored before email dispatch.", 409);
     await tx.update(rejectionEmails).set({ status: "sending", reason: null, updatedAt: new Date(),
-      dispatchedBy: member.userId, attempts: outgoing.attempts + 1 }).where(identity);
-    return outgoing;
+      sender: config.from, dispatchedBy: member.userId, attempts: outgoing.attempts + 1 }).where(identity);
+    return { ...outgoing, sender: config.from };
   });
   if (claimed instanceof Response) return claimed;
   if (!claimed) return Response.json(await rejectionState(scope));

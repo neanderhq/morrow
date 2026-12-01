@@ -36,7 +36,7 @@ export type JobInput = {
   employmentType: "full_time" | "part_time" | "contract";
   remote: boolean;
   description: string;
-  hiringManagerId: string;
+  hiringManagerId: string | null;
   interviewerIds: string[];
 };
 
@@ -53,7 +53,8 @@ export function parseJobInput(value: unknown): { ok: true; data: JobInput } | { 
   if (body.employmentType !== "full_time" && body.employmentType !== "part_time" && body.employmentType !== "contract") return { ok: false, error: "Choose a valid employment type." };
   if (typeof body.remote !== "boolean") return { ok: false, error: "Choose whether this job is remote." };
   if (description.length < 10 || description.length > 20000) return { ok: false, error: "Job description must be between 10 and 20,000 characters." };
-  if (!isStaffAccountId(body.hiringManagerId)) return { ok: false, error: "Choose a hiring manager." };
+  const hiringManagerId = body.hiringManagerId ?? null;
+  if (hiringManagerId !== null && !isStaffAccountId(hiringManagerId)) return { ok: false, error: "Choose a valid hiring manager." };
   if (!Array.isArray(body.interviewerIds) || body.interviewerIds.length > 20 || !body.interviewerIds.every(isStaffAccountId)) return { ok: false, error: "Choose valid interviewers." };
   return {
     ok: true,
@@ -64,7 +65,7 @@ export function parseJobInput(value: unknown): { ok: true; data: JobInput } | { 
       employmentType: body.employmentType,
       remote: body.remote,
       description,
-      hiringManagerId: body.hiringManagerId,
+      hiringManagerId,
       interviewerIds: [...new Set(body.interviewerIds)],
     },
   };

@@ -11,6 +11,9 @@ secrets:
   neander_environment:
     file: /run/neander/secrets/neander_environment
 x-neander:
+  contract_version: 2
+  managed_services:
+    web: [auth, email]
   ingress:
     service: web
     port: 8080
@@ -39,16 +42,6 @@ x-neander:
     source: generated
     provider: null
     generator: opaque-random
-  - service: web
-    name: MORROW_RESEND_API_KEY
-    required: false
-    source: user
-    provider: null
-  - service: web
-    name: MORROW_EMAIL_FROM
-    required: false
-    source: user
-    provider: null
   probes:
     - path: /api/health
       success_status_range: 2xx
