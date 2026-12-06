@@ -1,0 +1,1 @@
+ALTER TABLE "rejection_email" ADD COLUMN "html_body" text;

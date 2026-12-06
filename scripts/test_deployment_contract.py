@@ -16,6 +16,9 @@ class DeploymentExamplesTests(unittest.TestCase):
         metadata = yaml.safe_load((ROOT / '.neander/compose.yaml').read_text())['x-neander']
         requirements = {item['name']: item for item in metadata['environment']}
         self.assertEqual(set(requirements), {'DATABASE_URL', 'BETTER_AUTH_URL', 'BETTER_AUTH_SECRET', 'DEMO_PASSWORD'})
+        self.assertEqual(metadata['contract_version'], 2)
+        self.assertEqual(metadata['managed_services'], {'web': ['auth', 'email']})
+        self.assertFalse(any(row['source'] == 'user' for row in requirements.values()))
         self.assertEqual(metadata['migration'], 'nextjs-drizzle')
         self.assertEqual(metadata['ingress']['root_probe'], '/api/health')
         self.assertEqual(requirements['DATABASE_URL']['provider'], 'Neon')

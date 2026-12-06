@@ -1,5 +1,5 @@
 import { and, eq, isNull } from "drizzle-orm";
-import { getAuth } from "../../../../server/auth";
+import { enrollPassword, enrollmentId } from "../../../../server/auth";
 import { getDb } from "../../../../server/db";
 import { sameOrigin } from "../../../../server/http";
 import { hashActionToken, validPassword } from "../../../../server/security";
@@ -8,9 +8,9 @@ import { auditEvents, invitations, memberships, user } from "../../../../server/
 export async function POST(request: Request) {
   if (!sameOrigin(request)) return Response.json({ error: "Request origin was not accepted." }, { status: 403 });
   const body = await request.json().catch(() => null) as { token?: string; name?: string; password?: string } | null;
-  const token = body?.token ?? "";
-  const name = body?.name?.trim();
-  const password = body?.password ?? "";
+  const token = typeof body?.token === "string" ? body.token : "";
+  const name = typeof body?.name === "string" ? body.name.trim() : "";
+  const password = typeof body?.password === "string" ? body.password : "";
   if (token.length < 32 || !name || name.length > 120) return Response.json({ error: "This invitation is invalid or incomplete." }, { status: 400 });
   if (!validPassword(password)) return Response.json({ error: "Password must be at least 12 characters." }, { status: 400 });
   try {
@@ -21,13 +21,13 @@ export async function POST(request: Request) {
         isNull(invitations.acceptedAt),
       )).for("update").limit(1);
       if (!invite || invite.expiresAt.getTime() < Date.now()) throw new Error("This invitation has expired or was already used. Ask an Admin for a new link.");
-      const signedUp = await getAuth().api.signUpEmail({ body: { name, email: invite.email, password } });
-      const [account] = await tx.select({ email: user.email }).from(user).where(eq(user.id, signedUp.user.id)).limit(1);
-      if (!account) throw new Error("Account creation did not complete.");
-      const [membership] = await tx.insert(memberships).values({ workspaceId: invite.workspaceId, userId: signedUp.user.id, role: invite.role }).returning({ id: memberships.id });
+      const identity = { id: enrollmentId(invite.id, invite.email), email: invite.email, name };
+      await enrollPassword(identity, password);
+      await tx.insert(user).values(identity);
+      const [membership] = await tx.insert(memberships).values({ workspaceId: invite.workspaceId, userId: identity.id, role: invite.role }).returning({ id: memberships.id });
       await tx.insert(auditEvents).values({
         workspaceId: invite.workspaceId,
-        actorUserId: signedUp.user.id,
+        actorUserId: identity.id,
         action: "staff.invitation_accepted",
         entityType: "workspace_member",
         entityId: membership.id,
@@ -37,6 +37,7 @@ export async function POST(request: Request) {
     });
     return Response.json({ success: true, message: "Your account is ready. Sign in to continue." }, { status: 201 });
   } catch (error) {
-    return Response.json({ error: error instanceof Error ? error.message : "The invitation could not be accepted." }, { status: 400 });
+    const expired = error instanceof Error && error.message.startsWith("This invitation has expired");
+    return Response.json({ error: expired ? error.message : "The invitation could not be accepted. Check the link or ask an Admin for help." }, { status: 400 });
   }
 }
