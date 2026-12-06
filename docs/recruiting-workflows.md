@@ -29,6 +29,9 @@ in PostgreSQL before sending and records the provider's ID if SES accepts it.
 SES acceptance confirms submission to the provider. Inbox delivery is a separate
 outcome. When SES definitively refuses a request, the operator can explicitly
 retry. If the result is uncertain, confirm delivery before taking another action.
+First dispatch stores a formatted HTML alternative alongside the original text.
+An explicit retry keeps those body alternatives. A message first attempted
+before HTML was available keeps its original plain-text format.
 Updates of the managed sender apply at dispatch only to unopened work and
 definitively refused messages. The original sender stays on accepted and
 uncertain records. Bulk or automated sends, webhooks and inbox sync are outside

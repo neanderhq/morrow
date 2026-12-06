@@ -5,6 +5,7 @@ import { lockRecruitingRecord, problem, type ApplicationWorkspace } from "./appl
 import { getDb } from "./db";
 import { validEmail } from "./policy";
 import { isUuid } from "./recruiting";
+import { renderRejectionEmail } from "./rejection-email-template";
 import { emailConfig, sendRejectionEmail } from "./rejection-provider";
 import { applicationStageHistory, applications, auditEvents, rejectionEmails, user } from "./schema";
 
@@ -112,9 +113,11 @@ export async function dispatchRejectionEmail(scope: ApplicationWorkspace, action
     const [current] = await tx.select({ stage: applications.stage }).from(applications)
       .where(and(eq(applications.workspaceId, workspaceId), eq(applications.id, application.id))).limit(1);
     if (current?.stage !== "rejected") return problem("The application was restored before email dispatch.", 409);
+    // Freeze the rendered body on the first claim. An earlier text-only attempt keeps its null HTML on retry.
+    const htmlBody = outgoing.attempts === 0 ? renderRejectionEmail(outgoing.subject, outgoing.body) : outgoing.htmlBody;
     await tx.update(rejectionEmails).set({ status: "sending", reason: null, updatedAt: new Date(),
-      sender: config.from, dispatchedBy: member.userId, attempts: outgoing.attempts + 1 }).where(identity);
-    return { ...outgoing, sender: config.from };
+      sender: config.from, dispatchedBy: member.userId, attempts: outgoing.attempts + 1, htmlBody }).where(identity);
+    return { ...outgoing, sender: config.from, htmlBody };
   });
   if (claimed instanceof Response) return claimed;
   if (!claimed) return Response.json(await rejectionState(scope));
