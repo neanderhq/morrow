@@ -10,7 +10,8 @@ import { invalidLoginResponse, INVALID_LOGIN_MESSAGE } from "../server/auth-feed
 import { nextJobReopenState, nextJobState } from "../server/job-lifecycle.ts";
 import { applicationStageConfirmation, noteDeletionConfirmation, staffRoleChangeConfirmation } from "../server/confirmations.ts";
 import { candidateProfileName, parseCandidateSearch } from "../server/recruiting-validation.ts";
-import { APPLICATION_CLIENT_ID_COOKIE, APPLICATION_SUBMISSION_LIMIT, applicationSubmissionClientKey, issueApplicationClientIdentity, shouldAcceptApplicationSubmission, verifyApplicationClientIdentity } from "../server/application-rate-limit-policy.ts";
+import { APPLICATION_ATTEMPT_LIMIT, APPLICATION_CLIENT_ID_COOKIE, APPLICATION_SUBMISSION_LIMIT, applicationSubmissionClientKey, issueApplicationClientIdentity, shouldAcceptApplicationSubmission, verifyApplicationClientIdentity } from "../server/application-rate-limit-policy.ts";
+import { MAX_APPLICATION_BYTES, readApplicationForm } from "../server/application-form-data.ts";
 
 test("invitation tokens remain hash-looked-up and can be recovered only from authenticated ciphertext", () => {
   const previousSecret = process.env.BETTER_AUTH_SECRET;
@@ -165,6 +166,59 @@ test("application submissions use independent signed browser identities and reje
   assert.equal(applicationSubmissionClientKey(missingIdentity, secret), null);
   assert.equal(applicationSubmissionClientKey(invalidIdentity, secret), null);
   assert.equal(verifyApplicationClientIdentity(firstIdentity, "different-secret"), null);
+});
+
+test("invalid application bodies use the attempt budget and exhausted clients cannot read the body", async () => {
+  let attempts = 0;
+  const consumeAttempt = async () => ({ accepted: ++attempts <= APPLICATION_ATTEMPT_LIMIT, retryAfterSeconds: 60 });
+  const invalidRequest = () => new Request("https://recruiting.example", {
+    method: "POST",
+    headers: { "Content-Type": "multipart/form-data" },
+    body: "invalid form",
+  });
+
+  for (let index = 0; index < APPLICATION_ATTEMPT_LIMIT; index += 1) {
+    const result = await readApplicationForm(invalidRequest(), consumeAttempt);
+    assert.ok(result instanceof Response);
+    assert.equal(result.status, 400);
+  }
+  const blocked = invalidRequest();
+  const body = blocked.body;
+  Object.defineProperty(blocked, "body", { get: () => assert.fail("The rejected request body was accessed") });
+  const result = await readApplicationForm(blocked, consumeAttempt);
+  assert.ok(result instanceof Response);
+  assert.equal(result.status, 429);
+  assert.equal(result.headers.get("Retry-After"), "60");
+  assert.equal(blocked.bodyUsed, false);
+  assert.equal(body?.locked, false);
+});
+
+test("oversized application bodies are canceled before multipart parsing", async (t) => {
+  const parse = t.mock.method(Response.prototype, "formData");
+  const consumeAttempt = async () => ({ accepted: true, retryAfterSeconds: 60 });
+  for (const contentLength of [null, "1", String(MAX_APPLICATION_BYTES + 1)]) {
+    let reads = 0;
+    let canceled = false;
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        reads += 1;
+        if (reads === 3) controller.close();
+        else controller.enqueue(new Uint8Array(reads === 1 ? MAX_APPLICATION_BYTES : 1));
+      },
+      cancel() {
+        canceled = true;
+      },
+    }, { highWaterMark: 0 });
+    const headers = new Headers({ "Content-Type": "multipart/form-data; boundary=fixture" });
+    if (contentLength !== null) headers.set("Content-Length", contentLength);
+    const init = { method: "POST", headers, body, duplex: "half" };
+    const result = await readApplicationForm(new Request("https://recruiting.example", init), consumeAttempt);
+    assert.ok(result instanceof Response);
+    assert.equal(result.status, 413);
+    assert.equal(canceled, true);
+    assert.equal(reads, contentLength === String(MAX_APPLICATION_BYTES + 1) ? 0 : 2);
+  }
+  assert.equal(parse.mock.callCount(), 0);
 });
 
 test("invalid login attempts use one generic response regardless of account lookup", async () => {

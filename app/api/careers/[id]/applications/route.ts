@@ -5,7 +5,8 @@ import { candidateProfileName, isUuid, normalizeApplicantEmail, validWebUrl } fr
 import { MAX_RESUME_BYTES, validateResumeBytes } from "../../../../../server/resume-validation";
 import { applicationStageHistory, applications, auditEvents, candidates, jobs, workspaces } from "../../../../../server/schema";
 import { sameOrigin } from "../../../../../server/http";
-import { applicationSubmissionClientKey, consumeApplicationSubmission } from "../../../../../server/application-rate-limit";
+import { applicationSubmissionClientKey, consumeApplicationAttempt, consumeApplicationSubmission } from "../../../../../server/application-rate-limit";
+import { applicationRateLimitResponse, readApplicationForm } from "../../../../../server/application-form-data";
 
 const response = (error: string, status: number) => Response.json({ error }, { status });
 const resumeError = (error: string) => Response.json({ error, field: "resume" }, { status: 400 });
@@ -26,8 +27,8 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
   const clientKey = applicationSubmissionClientKey(request.headers, process.env.BETTER_AUTH_SECRET ?? "");
   if (!clientKey) return response("Please refresh the application form and try again.", 403);
 
-  const form = await request.formData().catch(() => null);
-  if (!form) return response("Complete the application form and try again.", 400);
+  const form = await readApplicationForm(request, () => consumeApplicationAttempt(clientKey));
+  if (form instanceof Response) return form;
   const fullName = String(form.get("fullName") ?? "").trim();
   const email = normalizeApplicantEmail(String(form.get("email") ?? ""));
   const phone = String(form.get("phone") ?? "").trim();
@@ -46,12 +47,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
   const validation = validateResumeBytes(fileBytes);
   if (!validation.ok) return resumeError(validation.error);
   const limit = await consumeApplicationSubmission(clientKey);
-  if (!limit.accepted) {
-    return Response.json({ error: "Too many applications from this connection. Please wait before trying again." }, {
-      status: 429,
-      headers: { "Retry-After": String(limit.retryAfterSeconds) },
-    });
-  }
+  if (!limit.accepted) return applicationRateLimitResponse(limit.retryAfterSeconds);
 
   try {
     const application: ApplyResult = await db.transaction(async (tx) => {

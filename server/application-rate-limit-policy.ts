@@ -1,6 +1,7 @@
 import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 
 export const APPLICATION_SUBMISSION_LIMIT = 5;
+export const APPLICATION_ATTEMPT_LIMIT = 10;
 export const APPLICATION_SUBMISSION_WINDOW_MS = 60_000;
 export const APPLICATION_CLIENT_ID_COOKIE = "application_client_identity";
 const APPLICATION_CLIENT_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
