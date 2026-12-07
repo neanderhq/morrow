@@ -50,10 +50,11 @@ export function SetupForm() {
     }
   }
 
-  return <form onSubmit={submit} className="grid gap-5">
+  return <form method="post" onSubmit={submit} className="grid gap-5">
     <Field id="workspaceName" label="Company or workspace name" autoComplete="organization" />
     <div className="grid gap-4 sm:grid-cols-2"><Field id="name" label="Your name" autoComplete="name" /><Field id="email" label="Work email" type="email" autoComplete="email" /></div>
     <div className="grid gap-2"><Label htmlFor="password">Password</Label><Input id="password" name="password" type="password" autoComplete="new-password" minLength={12} maxLength={128} aria-describedby="setup-password-hint" required /><p id="setup-password-hint" className="text-xs text-muted-foreground">Use at least 12 characters. Your account becomes the workspace Admin.</p></div>
+    <Field id="setupCode" label="Workspace setup code" type="password" autoComplete="off" />
     <Message value={message} />
     <Button type="submit" disabled={busy}>{busy && <LoaderCircle className="animate-spin" />}Create workspace</Button>
   </form>;
