@@ -6,6 +6,8 @@ import { MAX_RESUME_BYTES, validateResumeBytes } from "../../../../../server/res
 import { applicationStageHistory, applications, auditEvents, candidates, jobs, workspaces } from "../../../../../server/schema";
 import { sameOrigin } from "../../../../../server/http";
 import { applicationSubmissionClientKey, consumeApplicationSubmission } from "../../../../../server/application-rate-limit";
+import { submitWithVerifiedEmail } from "../../../../../server/application-email-verification";
+import { emailConfig, sendManagedEmail } from "../../../../../server/rejection-provider";
 
 const response = (error: string, status: number) => Response.json({ error }, { status });
 const resumeError = (error: string) => Response.json({ error, field: "resume" }, { status: 400 });
@@ -23,7 +25,8 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
   if (job.state === "closed") return response("This job is no longer accepting applications.", 410);
   if (job.state !== "published") return response("This job is not accepting applications.", 404);
 
-  const clientKey = applicationSubmissionClientKey(request.headers, process.env.BETTER_AUTH_SECRET ?? "");
+  const secret = process.env.BETTER_AUTH_SECRET ?? "";
+  const clientKey = applicationSubmissionClientKey(request.headers, secret);
   if (!clientKey) return response("Please refresh the application form and try again.", 403);
 
   const form = await request.formData().catch(() => null);
@@ -45,7 +48,10 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
   const fileBytes = Buffer.from(await file.arrayBuffer());
   const validation = validateResumeBytes(fileBytes);
   if (!validation.ok) return resumeError(validation.error);
-  const limit = await consumeApplicationSubmission(clientKey);
+  const resumeName = file.name;
+  const resumeType = validation.type;
+  const verificationCode = String(form.get("verificationCode") ?? "").trim();
+  const limit = await consumeApplicationSubmission(verificationCode ? clientKey : `verification:${clientKey}`);
   if (!limit.accepted) {
     return Response.json({ error: "Too many applications from this connection. Please wait before trying again." }, {
       status: 429,
@@ -53,58 +59,78 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     });
   }
 
-  try {
-    const application: ApplyResult = await db.transaction(async (tx) => {
-      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${jobId}))`);
-      const [currentJob] = await tx.select({ workspaceId: jobs.workspaceId, state: jobs.state, title: jobs.title })
-        .from(jobs).where(and(eq(jobs.id, jobId), eq(jobs.workspaceId, job.workspaceId))).limit(1);
-      if (!currentJob || currentJob.state === "draft") return { ok: false as const, error: "This job is not accepting applications.", status: 404 as const };
-      if (currentJob.state === "closed") return { ok: false as const, error: "This job is no longer accepting applications.", status: 410 as const };
-      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${job.workspaceId}), hashtext(${email}))`);
-      const [candidate] = await tx.select({ id: candidates.id, name: candidates.name }).from(candidates)
-        .where(and(eq(candidates.workspaceId, job.workspaceId), sql`lower(${candidates.email}) = ${email}`)).limit(1);
-      const duplicateConditions = [eq(applications.applicantEmail, email)];
-      if (candidate) duplicateConditions.push(eq(applications.candidateId, candidate.id));
-      const [existing] = await tx.select({ id: applications.id }).from(applications)
-        .where(and(eq(applications.workspaceId, job.workspaceId), eq(applications.jobId, jobId), or(...duplicateConditions))).limit(1);
-      if (existing) return { ok: false as const, error: "You’ve already applied for this job with that email address.", status: 409 as const };
-      const candidateName = candidateProfileName(candidate?.name ?? null, fullName);
-      const savedCandidate = candidate ?? (await tx.insert(candidates).values({
-        workspaceId: job.workspaceId, name: candidateName, email,
-      }).returning({ id: candidates.id }))[0];
-      const [savedApplication] = await tx.insert(applications).values({
-        workspaceId: job.workspaceId,
-        jobId,
-        candidateId: savedCandidate.id,
-        applicantName: fullName,
-        applicantEmail: email,
-        phone: phone || null,
-        portfolioUrl: portfolioUrl || null,
-        coverNote: coverNote || null,
-        resumeData: fileBytes,
-        resumeName: file.name,
-        resumeType: validation.type,
-      }).returning({ id: applications.id });
-      await tx.insert(applicationStageHistory).values({
-        workspaceId: job.workspaceId,
-        applicationId: savedApplication.id,
-        fromStage: null,
-        toStage: "applied",
-        actorUserId: null,
+  return submitWithVerifiedEmail(
+    { email, jobId, clientKey, secret },
+    verificationCode,
+    async (code) => {
+      const config = emailConfig();
+      if (!config) return false;
+      const result = await sendManagedEmail(config, {
+        recipient: email,
+        sender: config.from,
+        subject: "Verify your application email",
+        body: `Enter this code in your application form: ${code}\n\nThe code expires in 15 minutes. If you did not request it, you can ignore this email.`,
+        htmlBody: null,
       });
-      await tx.insert(auditEvents).values({
-        workspaceId: job.workspaceId, actorUserId: null, action: "application.received", entityType: "application", entityId: savedApplication.id,
-        details: { jobId, jobTitle: currentJob.title, applicantName: fullName, applicantEmail: email },
+      return result.status === "accepted";
+    },
+    saveApplication,
+  );
+
+  async function saveApplication() {
+    try {
+      const application: ApplyResult = await db.transaction(async (tx) => {
+        await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${jobId}))`);
+        const [currentJob] = await tx.select({ workspaceId: jobs.workspaceId, state: jobs.state, title: jobs.title })
+          .from(jobs).where(and(eq(jobs.id, jobId), eq(jobs.workspaceId, job.workspaceId))).limit(1);
+        if (!currentJob || currentJob.state === "draft") return { ok: false as const, error: "This job is not accepting applications.", status: 404 as const };
+        if (currentJob.state === "closed") return { ok: false as const, error: "This job is no longer accepting applications.", status: 410 as const };
+        await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${job.workspaceId}), hashtext(${email}))`);
+        const [candidate] = await tx.select({ id: candidates.id, name: candidates.name }).from(candidates)
+          .where(and(eq(candidates.workspaceId, job.workspaceId), sql`lower(${candidates.email}) = ${email}`)).limit(1);
+        const duplicateConditions = [eq(applications.applicantEmail, email)];
+        if (candidate) duplicateConditions.push(eq(applications.candidateId, candidate.id));
+        const [existing] = await tx.select({ id: applications.id }).from(applications)
+          .where(and(eq(applications.workspaceId, job.workspaceId), eq(applications.jobId, jobId), or(...duplicateConditions))).limit(1);
+        if (existing) return { ok: false as const, error: "You’ve already applied for this job with that email address.", status: 409 as const };
+        const candidateName = candidateProfileName(candidate?.name ?? null, fullName);
+        const savedCandidate = candidate ?? (await tx.insert(candidates).values({
+          workspaceId: job.workspaceId, name: candidateName, email,
+        }).returning({ id: candidates.id }))[0];
+        const [savedApplication] = await tx.insert(applications).values({
+          workspaceId: job.workspaceId,
+          jobId,
+          candidateId: savedCandidate.id,
+          applicantName: fullName,
+          applicantEmail: email,
+          phone: phone || null,
+          portfolioUrl: portfolioUrl || null,
+          coverNote: coverNote || null,
+          resumeData: fileBytes,
+          resumeName,
+          resumeType,
+        }).returning({ id: applications.id });
+        await tx.insert(applicationStageHistory).values({
+          workspaceId: job.workspaceId,
+          applicationId: savedApplication.id,
+          fromStage: null,
+          toStage: "applied",
+          actorUserId: null,
+        });
+        await tx.insert(auditEvents).values({
+          workspaceId: job.workspaceId, actorUserId: null, action: "application.received", entityType: "application", entityId: savedApplication.id,
+          details: { jobId, jobTitle: currentJob.title, applicantName: fullName, applicantEmail: email },
+        });
+        return { ok: true as const, id: savedApplication.id };
       });
-      return { ok: true as const, id: savedApplication.id };
-    });
-    if (!application.ok) return response(application.error, application.status);
-    return Response.json({ applicationId: application.id }, { status: 201 });
-  } catch (error) {
-    if (typeof error === "object" && error !== null && "code" in error && error.code === "23505") {
-      return response("You’ve already applied for this job with that email address.", 409);
+      if (!application.ok) return response(application.error, application.status);
+      return Response.json({ applicationId: application.id }, { status: 201 });
+    } catch (error) {
+      if (typeof error === "object" && error !== null && "code" in error && error.code === "23505") {
+        return response("You’ve already applied for this job with that email address.", 409);
+      }
+      console.error("Unable to save application", error);
+      return response("We could not save your application. Please try again.", 500);
     }
-    console.error("Unable to save application", error);
-    return response("We could not save your application. Please try again.", 500);
   }
 }

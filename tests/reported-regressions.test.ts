@@ -11,6 +11,7 @@ import { nextJobReopenState, nextJobState } from "../server/job-lifecycle.ts";
 import { applicationStageConfirmation, noteDeletionConfirmation, staffRoleChangeConfirmation } from "../server/confirmations.ts";
 import { candidateProfileName, parseCandidateSearch } from "../server/recruiting-validation.ts";
 import { APPLICATION_CLIENT_ID_COOKIE, APPLICATION_SUBMISSION_LIMIT, applicationSubmissionClientKey, issueApplicationClientIdentity, shouldAcceptApplicationSubmission, verifyApplicationClientIdentity } from "../server/application-rate-limit-policy.ts";
+import { submitWithVerifiedEmail } from "../server/application-email-verification.ts";
 
 test("invitation tokens remain hash-looked-up and can be recovered only from authenticated ciphertext", () => {
   const previousSecret = process.env.BETTER_AUTH_SECRET;
@@ -115,6 +116,61 @@ test("job reopen restores Draft or Published instead of publishing every closed 
 test("existing candidates keep their original profile name while a new application has its own name", () => {
   assert.equal(candidateProfileName("Original Candidate", "Different Submitted Name"), "Original Candidate");
   assert.equal(candidateProfileName(null, "New Candidate"), "New Candidate");
+});
+
+test("application email verification precedes candidate attachment and duplicate checks", async () => {
+  const existingEmail = "existing@candidate.test";
+  const newEmail = "new@candidate.test";
+  const existingCandidate = { name: "Existing Candidate", email: existingEmail };
+  const candidates = new Map([[existingEmail, existingCandidate]]);
+  const applications = new Set([existingEmail]);
+  const mailbox = new Map<string, string>();
+  const now = Date.UTC(2026, 0, 1);
+  const secret = createActionToken();
+  let saveAttempts = 0;
+
+  function submit(email: string, clientKey: string, code = "", time = now) {
+    return submitWithVerifiedEmail(
+      { email, jobId: "fixture-job", clientKey, secret },
+      code,
+      async (sentCode) => {
+        mailbox.set(email, sentCode);
+        return true;
+      },
+      async () => {
+        saveAttempts += 1;
+        if (applications.has(email)) return new Response(null, { status: 409 });
+        candidates.set(email, candidates.get(email) ?? { name: "New Candidate", email });
+        applications.add(email);
+        return new Response(null, { status: 201 });
+      },
+      time,
+    );
+  }
+
+  const existing = await submit(existingEmail, "first-browser");
+  const unseen = await submit(newEmail, "first-browser");
+  assert.equal(existing.status, 202);
+  assert.equal(unseen.status, existing.status);
+  assert.deepEqual([...unseen.headers], [...existing.headers]);
+  assert.deepEqual(await unseen.json(), await existing.json());
+  assert.deepEqual([...candidates.values()], [existingCandidate]);
+  assert.deepEqual([...applications], [existingEmail]);
+  assert.equal(saveAttempts, 0);
+
+  const existingCode = mailbox.get(existingEmail);
+  assert.ok(existingCode);
+  assert.equal((await submit(newEmail, "first-browser", existingCode)).status, 400);
+  assert.equal((await submit(newEmail, "owner-browser")).status, 202);
+  const ownerCode = mailbox.get(newEmail);
+  assert.ok(ownerCode);
+  assert.equal((await submit(newEmail, "first-browser", ownerCode)).status, 400);
+  assert.equal((await submit(newEmail, "owner-browser", ownerCode, now + 15 * 60_000)).status, 400);
+  assert.equal(saveAttempts, 0);
+  assert.equal((await submit(newEmail, "owner-browser", ownerCode)).status, 201);
+  assert.equal(saveAttempts, 1);
+  assert.equal(candidates.get(newEmail)?.name, "New Candidate");
+  assert.ok(applications.has(newEmail));
 });
 
 test("application submission rate policy allows a normal burst and stops repeated requests", () => {
