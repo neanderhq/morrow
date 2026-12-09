@@ -3,6 +3,7 @@ import "@fontsource/inter/500.css";
 import "@fontsource/inter/600.css";
 import "@fontsource/inter/700.css";
 import "./globals.css";
+import "./touch-targets.css";
 import type { ReactNode } from "react";
 export const metadata = {
   title: "Morrow | Recruiting workspace",
