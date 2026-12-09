@@ -10,8 +10,9 @@ import { invalidLoginResponse, INVALID_LOGIN_MESSAGE } from "../server/auth-feed
 import { nextJobReopenState, nextJobState } from "../server/job-lifecycle.ts";
 import { applicationStageConfirmation, noteDeletionConfirmation, staffRoleChangeConfirmation } from "../server/confirmations.ts";
 import { candidateProfileName, parseCandidateSearch } from "../server/recruiting-validation.ts";
-import { APPLICATION_ATTEMPT_LIMIT, APPLICATION_CLIENT_ID_COOKIE, APPLICATION_SUBMISSION_LIMIT, applicationSubmissionClientKey, issueApplicationClientIdentity, shouldAcceptApplicationSubmission, verifyApplicationClientIdentity } from "../server/application-rate-limit-policy.ts";
-import { MAX_APPLICATION_BYTES, readApplicationForm } from "../server/application-form-data.ts";
+import { APPLICATION_ATTEMPT_LIMIT, APPLICATION_CLIENT_ID_COOKIE, APPLICATION_SUBMISSION_LIMIT, APPLICATION_SUBMISSION_WINDOW_MS, applicationSubmissionClientKey, createRecruitingRateLimiter, issueApplicationClientIdentity, shouldAcceptApplicationSubmission, verifyApplicationClientIdentity } from "../server/application-rate-limit-policy.ts";
+import { MAX_APPLICATION_BYTES, createApplicationPost, readApplicationForm } from "../server/application-form-data.ts";
+import { MAX_RESUME_BYTES } from "../server/resume-validation.ts";
 
 test("invitation tokens remain hash-looked-up and can be recovered only from authenticated ciphertext", () => {
   const previousSecret = process.env.BETTER_AUTH_SECRET;
@@ -191,6 +192,111 @@ test("invalid application bodies use the attempt budget and exhausted clients ca
   assert.equal(result.headers.get("Retry-After"), "60");
   assert.equal(blocked.bodyUsed, false);
   assert.equal(body?.locked, false);
+});
+
+test("the application route separates invalid attempts from the five-submission quota", async () => {
+  const secret = "route-regression-test";
+  const headers = new Headers({ cookie: `${APPLICATION_CLIENT_ID_COOKIE}=${issueApplicationClientIdentity(secret)}` });
+  const clientKey = applicationSubmissionClientKey(headers, secret);
+  assert.ok(clientKey);
+  const counters = new Map<string, { requestCount: number; windowStartedAt: Date }>();
+  const limiter = createRecruitingRateLimiter(async (key, _limit, _window, now) => {
+    const previous = counters.get(key);
+    const counter = {
+      requestCount: (previous?.requestCount ?? 0) + 1,
+      windowStartedAt: previous?.windowStartedAt ?? now,
+    };
+    counters.set(key, counter);
+    return counter;
+  });
+  let validations = 0;
+  let saves = 0;
+  const post = createApplicationPost({
+    loadJob: async () => ({ id: "fixture-job" }),
+    getClientSecret: () => secret,
+    limiter,
+    validate: async (form) => {
+      validations += 1;
+      const fullName = form.get("fullName");
+      if (typeof fullName !== "string") return new Response(null, { status: 400 });
+      return { fullName };
+    },
+    save: async () => {
+      saves += 1;
+      return new Response(null, { status: 201 });
+    },
+  });
+  const context = { params: Promise.resolve({ id: "fixture-job" }) };
+  const request = (body: FormData | string) => {
+    const requestHeaders = new Headers(headers);
+    if (typeof body === "string") requestHeaders.set("Content-Type", "multipart/form-data");
+    return new Request("https://recruiting.example", { method: "POST", headers: requestHeaders, body });
+  };
+
+  // Leave enough attempts to reach the separate submission limit and test its rejection.
+  const invalidAttempts = APPLICATION_ATTEMPT_LIMIT - APPLICATION_SUBMISSION_LIMIT - 1;
+  assert.ok(invalidAttempts > 1);
+  assert.equal((await post(request("invalid form"), context)).status, 400);
+  const incomplete = new FormData();
+  incomplete.set("email", "casey@example.com");
+  for (let index = 1; index < invalidAttempts; index += 1) {
+    assert.equal((await post(request(incomplete), context)).status, 400);
+  }
+  assert.equal(validations, invalidAttempts - 1);
+  assert.equal(saves, 0);
+  assert.equal(counters.has(clientKey), false);
+
+  const valid = new FormData();
+  valid.set("fullName", "Casey Example");
+  for (let index = 0; index < 5; index += 1) {
+    assert.equal((await post(request(valid), context)).status, 201);
+  }
+  assert.equal((await post(request(valid), context)).status, 429);
+  assert.equal(saves, 5);
+  assert.equal(counters.get(clientKey)?.requestCount, 6);
+  const attemptCounters = [...counters].filter(([key]) => key !== clientKey);
+  assert.equal(attemptCounters.length, 1);
+  const [attemptEntry] = attemptCounters;
+  assert.ok(attemptEntry);
+  const [attemptKey, attemptCounter] = attemptEntry;
+  assert.equal(attemptCounter.requestCount, APPLICATION_ATTEMPT_LIMIT);
+
+  const blocked = request(valid);
+  const body = blocked.body;
+  const previousValidations = validations;
+  Object.defineProperty(blocked, "body", { get: () => assert.fail("The rejected request body was accessed") });
+  const result = await post(blocked, context);
+  assert.equal(result.status, 429);
+  const retryAfter = result.headers.get("Retry-After");
+  assert.match(retryAfter ?? "", /^[1-9]\d*$/);
+  assert.ok(Number(retryAfter) <= APPLICATION_SUBMISSION_WINDOW_MS / 1000);
+  assert.equal(blocked.bodyUsed, false);
+  assert.equal(body?.locked, false);
+  assert.equal(validations, previousValidations);
+  assert.equal(saves, 5);
+  assert.equal(counters.get(clientKey)?.requestCount, 6);
+  assert.equal(counters.get(attemptKey)?.requestCount, APPLICATION_ATTEMPT_LIMIT + 1);
+});
+
+test("multipart reconstruction preserves form fields and a maximum-size resume", async () => {
+  const fields = { fullName: "Casey Example", email: "casey@example.com", coverNote: "Thank you for your consideration." };
+  const bytes = new Uint8Array(MAX_RESUME_BYTES);
+  bytes.set(new TextEncoder().encode("%PDF-1.7"));
+  bytes.set([0, 127, 128, 255], bytes.length - 4);
+  const form = new FormData();
+  for (const [name, value] of Object.entries(fields)) form.set(name, value);
+  form.set("resume", new Blob([bytes], { type: "application/pdf" }), "casey-resume.pdf");
+
+  const request = new Request("https://recruiting.example", { method: "POST", body: form });
+  const reconstructed = await readApplicationForm(request, async () => ({ accepted: true, retryAfterSeconds: 60 }));
+  assert.ok(reconstructed instanceof FormData);
+  for (const [name, value] of Object.entries(fields)) assert.equal(reconstructed.get(name), value);
+  const resume = reconstructed.get("resume");
+  assert.ok(resume && typeof resume !== "string");
+  assert.equal(resume.name, "casey-resume.pdf");
+  assert.equal(resume.size, MAX_RESUME_BYTES);
+  assert.equal(resume.type, "application/pdf");
+  assert.deepEqual(new Uint8Array(await resume.arrayBuffer()), bytes);
 });
 
 test("oversized application bodies are canceled before multipart parsing", async (t) => {

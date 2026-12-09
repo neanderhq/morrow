@@ -1,4 +1,4 @@
-import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 
 export const APPLICATION_SUBMISSION_LIMIT = 5;
 export const APPLICATION_ATTEMPT_LIMIT = 10;
@@ -43,4 +43,32 @@ export function applicationClientIdentitySetCookie(value: string, secure: boolea
 
 export function shouldAcceptApplicationSubmission(requestCount: number) {
   return requestCount <= APPLICATION_SUBMISSION_LIMIT;
+}
+
+type RecordRequest = (
+  clientKeyHash: string,
+  requestLimit: number,
+  windowMs: number,
+  now: Date,
+) => Promise<{ requestCount: number; windowStartedAt: Date }>;
+
+export function createRecruitingRateLimiter(recordRequest: RecordRequest) {
+  async function consumeRecruitingRequest(clientKeyHash: string, requestLimit: number, windowMs: number, now = new Date()) {
+    const limit = await recordRequest(clientKeyHash, requestLimit, windowMs, now);
+    return {
+      accepted: limit.requestCount <= requestLimit,
+      retryAfterSeconds: Math.max(1, Math.ceil((limit.windowStartedAt.getTime() + windowMs - now.getTime()) / 1000)),
+    };
+  }
+
+  return {
+    consumeRecruitingRequest,
+    consumeApplicationAttempt(clientKeyHash: string) {
+      const attemptKeyHash = createHash("sha256").update("application-attempt:v1:").update(clientKeyHash).digest("hex");
+      return consumeRecruitingRequest(attemptKeyHash, APPLICATION_ATTEMPT_LIMIT, APPLICATION_SUBMISSION_WINDOW_MS);
+    },
+    consumeApplicationSubmission(clientKeyHash: string, now?: Date) {
+      return consumeRecruitingRequest(clientKeyHash, APPLICATION_SUBMISSION_LIMIT, APPLICATION_SUBMISSION_WINDOW_MS, now);
+    },
+  };
 }

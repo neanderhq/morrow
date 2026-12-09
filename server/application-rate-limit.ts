@@ -1,22 +1,15 @@
-import { createHash } from "node:crypto";
 import { lt, sql } from "drizzle-orm";
 import { getDb } from "./db";
 import { applicationSubmissionLimits } from "./schema";
-import { APPLICATION_ATTEMPT_LIMIT, APPLICATION_SUBMISSION_LIMIT, APPLICATION_SUBMISSION_WINDOW_MS } from "./application-rate-limit-policy";
+import { APPLICATION_SUBMISSION_WINDOW_MS, createRecruitingRateLimiter } from "./application-rate-limit-policy";
 
 export { APPLICATION_SUBMISSION_LIMIT, APPLICATION_SUBMISSION_WINDOW_MS, applicationSubmissionClientKey, applicationClientIdentitySetCookie, issueApplicationClientIdentity, shouldAcceptApplicationSubmission, verifyApplicationClientIdentity } from "./application-rate-limit-policy";
 let nextCleanupAt = 0;
 
-export function consumeApplicationAttempt(clientKeyHash: string) {
-  const attemptKeyHash = createHash("sha256").update("application-attempt:v1:").update(clientKeyHash).digest("hex");
-  return consumeRecruitingRequest(attemptKeyHash, APPLICATION_ATTEMPT_LIMIT, APPLICATION_SUBMISSION_WINDOW_MS);
-}
+export const { consumeApplicationAttempt, consumeApplicationSubmission, consumeRecruitingRequest } =
+  createRecruitingRateLimiter(recordRecruitingRequest);
 
-export function consumeApplicationSubmission(clientKeyHash: string, now = new Date()) {
-  return consumeRecruitingRequest(clientKeyHash, APPLICATION_SUBMISSION_LIMIT, APPLICATION_SUBMISSION_WINDOW_MS, now);
-}
-
-export async function consumeRecruitingRequest(clientKeyHash: string, requestLimit: number, windowMs: number, now = new Date()) {
+async function recordRecruitingRequest(clientKeyHash: string, requestLimit: number, windowMs: number, now: Date) {
   const db = getDb();
   const resetBefore = new Date(now.getTime() - windowMs);
   const [limit] = await db.insert(applicationSubmissionLimits).values({
@@ -39,8 +32,5 @@ export async function consumeRecruitingRequest(clientKeyHash: string, requestLim
     ));
   }
 
-  return {
-    accepted: limit.requestCount <= requestLimit,
-    retryAfterSeconds: Math.max(1, Math.ceil((limit.windowStartedAt.getTime() + windowMs - now.getTime()) / 1000)),
-  };
+  return limit;
 }
