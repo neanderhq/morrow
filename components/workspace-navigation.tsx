@@ -25,7 +25,7 @@ export function WorkspaceNavigation({ isAdmin }: { isAdmin: boolean }) {
             key={href}
             href={href}
             aria-current={current}
-            className="flex min-h-10 min-w-0 items-center gap-1.5 rounded-md px-2 py-2 text-xs text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring aria-[current]:bg-sidebar-accent aria-[current]:font-semibold aria-[current]:text-sidebar-accent-foreground md:gap-3 md:px-3 md:text-sm"
+            className="flex min-h-11 min-w-0 md:min-h-10 items-center gap-1.5 rounded-md px-2 py-2 text-xs text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring aria-[current]:bg-sidebar-accent aria-[current]:font-semibold aria-[current]:text-sidebar-accent-foreground md:gap-3 md:px-3 md:text-sm"
           >
             <Icon aria-hidden="true" className="size-4 shrink-0" />
             {label}

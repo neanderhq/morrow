@@ -47,12 +47,12 @@ export function CandidatesList() {
     </form>
     {error && <p role="alert" className="rounded-md border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">{error}</p>}
     {loading ? <p className="py-8 text-center text-sm text-muted-foreground">Loading candidates…</p>
-      : candidates.length ? <div className="grid gap-3">{candidates.map((candidate) => <Card key={candidate.id}>
+      : candidates.length ? <div className="grid gap-3">{candidates.map((candidate) => <Card className="py-0" key={candidate.id}>
         <CardContent className="flex min-w-0 flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between sm:p-5">
-          <div className="min-w-0"><h2 className="break-words text-base [overflow-wrap:anywhere]">{candidate.name}</h2>{candidate.email && <p className="mt-1 break-words text-sm text-muted-foreground [overflow-wrap:anywhere]">{candidate.email}</p>}<p className="mt-2 text-sm text-muted-foreground">{candidate.applicationCount} {candidate.applicationCount === 1 ? "application" : "applications"}{candidate.latestApplicationAt ? ` · Latest ${new Date(candidate.latestApplicationAt).toLocaleDateString()}` : ""}</p></div>
+          <div className="min-w-0"><h2 className="break-words [overflow-wrap:anywhere] text-sm font-semibold">{candidate.name}</h2>{candidate.email && <p className="mt-1 break-words text-sm text-muted-foreground [overflow-wrap:anywhere]">{candidate.email}</p>}<p className="mt-2 text-sm text-muted-foreground">{candidate.applicationCount} {candidate.applicationCount === 1 ? "application" : "applications"}{candidate.latestApplicationAt ? ` · Latest ${new Date(candidate.latestApplicationAt).toLocaleDateString()}` : ""}</p></div>
           <Link className="shrink-0 text-sm font-medium text-primary underline-offset-4 hover:underline" href={`/candidates/${candidate.id}`}>View candidate</Link>
         </CardContent>
       </Card>)}</div>
-        : <Card><CardContent className="px-5 py-12 text-center"><h2>No candidates found</h2><p className="mt-2 text-sm text-muted-foreground">Try a different name or email search.</p></CardContent></Card>}
+        : <Card className="py-0"><CardContent className="px-5 py-12 text-center"><h2 className="text-sm font-semibold">No candidates found</h2><p className="mt-2 text-sm text-muted-foreground">Try a different name or email search.</p></CardContent></Card>}
   </div>;
 }
