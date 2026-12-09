@@ -29,13 +29,12 @@ export async function POST(request: Request) {
       const [existing] = await tx.select({ id: workspaces.id }).from(workspaces).where(eq(workspaces.singletonKey, "primary")).limit(1);
       if (existing) throw new Error("Workspace setup has already been completed. Sign in instead.");
       if (!/^[A-Za-z0-9_-]{43}$/.test(setupCode)) return false;
-      // Provision a random 32-byte base64url code as a verification row with its
-      // SHA-256 hex digest as ID, identifier morrow:workspace-setup, value primary,
-      // and an expiry no more than 15 minutes after creation.
+      // Operators can issue a code with node scripts/verify-template.mjs --issue-setup-code.
       const now = new Date();
       const [authorization] = await tx.delete(verification).where(and(
         eq(verification.id, hashActionToken(setupCode)),
         eq(verification.identifier, "morrow:workspace-setup"),
+        eq(verification.value, "primary"),
         lte(verification.createdAt, now),
         gt(verification.expiresAt, now),
         sql`${verification.expiresAt} <= ${verification.createdAt} + interval '15 minutes'`,
