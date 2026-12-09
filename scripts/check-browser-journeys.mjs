@@ -38,7 +38,8 @@ export async function checkBrowserJourneys(browser, admin, origin, jobId) {
     assert.ok(await nav.evaluate(el => el.scrollWidth === el.clientWidth), 'All staff sections fit inside the navigation');
 
     const create = page.getByRole('button', { name: 'Create job', exact: true });
-    await page.getByLabel('Filter by status').selectOption('published');
+    await page.getByRole('combobox', { name: 'Filter by status' }).click();
+    await page.getByRole('option', { name: 'Published', exact: true }).click();
     await create.press('Enter');
     const editor = page.getByRole('dialog', { name: 'Create a job' });
     await editor.waitFor();
@@ -78,7 +79,7 @@ export async function checkBrowserJourneys(browser, admin, origin, jobId) {
       submitJob.click(),
     ]);
     await page.getByRole('status').filter({ hasText: 'Draft created.' }).waitFor();
-    assert.equal(await page.getByLabel('Filter by status').inputValue(), 'draft');
+    assert.equal((await page.getByRole('combobox', { name: 'Filter by status' }).textContent())?.trim(), 'Draft');
     const editButton = page.getByRole('button', { name: 'Edit ' + longJob, exact: true });
     await editButton.waitFor();
     await assertContained(page, 'jobs with a long title');

@@ -68,9 +68,9 @@ export function ApplicationRejectionEmail({ id }: { id: string }) {
   }
 
   const currentMessage = data?.messages.some((entry) => entry.stageEventId === data.stageEventId);
-  return <Card id="rejection-email"><CardContent className="grid min-w-0 gap-5 p-5">
+  return <Card className="py-0" id="rejection-email"><CardContent className="grid min-w-0 gap-5 p-5">
     <div className="flex flex-wrap items-start justify-between gap-3">
-      <div><h2 ref={title} tabIndex={-1}>Rejection email</h2><p className="text-sm text-muted-foreground">Use the pipeline to reject without email.</p></div>
+      <div><h2 className="text-sm font-semibold" ref={title} tabIndex={-1}>Rejection email</h2><p className="text-sm text-muted-foreground">Use the pipeline to reject without email.</p></div>
       {data?.configured && data.recipient && !currentMessage && !editing &&
         <Button ref={open} onClick={start} disabled={busy}>Prepare rejection email</Button>}
     </div>
@@ -102,7 +102,7 @@ export function ApplicationRejectionEmail({ id }: { id: string }) {
       const canSend = data.stage === "rejected" && entry.stageEventId === data.stageEventId && data.configured;
       return <section key={entry.id} className="grid min-w-0 gap-2 rounded-lg border p-4" aria-label="Rejection email history">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="[overflow-wrap:anywhere]">{entry.subject}</h3>
+          <h3 className="[overflow-wrap:anywhere] text-sm font-semibold">{entry.subject}</h3>
           <span className="rounded-md bg-muted px-2 py-1 text-xs font-medium">{labels[entry.status] ?? entry.status}</span>
         </div>
         <p className="text-sm text-muted-foreground [overflow-wrap:anywhere]">To {entry.recipient} · Prepared by {entry.createdBy} on {formatStableDateTime(entry.createdAt)}</p>
@@ -119,7 +119,7 @@ export function ApplicationRejectionEmail({ id }: { id: string }) {
       </section>;
     })}
     {busy && !data && <p className="text-sm text-muted-foreground">Loading email history…</p>}
-    <div id="rejection-error" role="alert" className={error ? "text-sm text-destructive" : undefined}>{error}</div>
-    <div role="status" className="text-sm text-muted-foreground">{notice}</div>
+    <div id="rejection-error" role="alert" className={error ? "text-sm text-destructive" : "empty:-mt-5"}>{error}</div>
+    <div role="status" className="text-sm text-muted-foreground empty:-mt-5">{notice}</div>
   </CardContent></Card>;
 }
