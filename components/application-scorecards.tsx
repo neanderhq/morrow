@@ -92,22 +92,22 @@ export function ApplicationScorecards({ id }: { id: string }) {
     event.preventDefault();
     if (await request({ action: "assign", interviewerIds: selected }, "Scorecards assigned.")) setSelected([]);
   }
-  return <Card id="interview-feedback"><CardContent className="grid min-w-0 gap-5 p-5">
-    <h2>Interview feedback</h2>
+  return <Card className="py-0" id="interview-feedback"><CardContent className="grid min-w-0 gap-5 p-5">
+    <h2 className="text-sm font-semibold">Interview feedback</h2>
     {data?.closed && <p className="text-sm text-muted-foreground">Feedback writes are paused while this job is closed.</p>}
     {data?.canManage && <div className="grid min-w-0 gap-5 lg:grid-cols-2">
       <form className="grid min-w-0 gap-3" aria-describedby="scorecards-error" onSubmit={(event) => {
         event.preventDefault();
         void request({ action: "rubric", version: data.rubric?.version ?? 0, criteria: criteria.trim().split("\n") }, "Job rubric saved.");
       }}>
-        <div><h3>Job rubric</h3><p className="text-sm text-muted-foreground">Two to eight job-related criteria, one per line. Edits apply to future rounds.</p></div>
+        <div><h3 className="text-sm font-semibold">Job rubric</h3><p className="text-sm text-muted-foreground">Two to eight job-related criteria, one per line. Edits apply to future rounds.</p></div>
         <Label htmlFor="job-scorecard-criteria">Rubric criteria</Label>
         <Textarea id="job-scorecard-criteria" rows={3} value={criteria} onChange={(event) => setCriteria(event.target.value)}
           disabled={data.closed || busy} />
         <div><Button type="submit" disabled={data.closed || busy}>Save job rubric</Button></div>
       </form>
       <form className="grid content-start gap-3" aria-describedby="scorecards-error" onSubmit={(event) => void assign(event)}>
-        <h3>Assign feedback</h3>
+        <h3 className="text-sm font-semibold">Assign feedback</h3>
         {data.interviewers.length === 0 && <p className="text-sm text-muted-foreground">Assign an active interviewer to the job first.</p>}
         {data.interviewers.map((person) => {
           const assigned = data.cards.some((card) => card.interviewerId === person.id);
@@ -122,7 +122,7 @@ export function ApplicationScorecards({ id }: { id: string }) {
       </form>
     </div>}
     {data?.canReview && data.round && <section className="grid gap-3 border-t pt-4" aria-label="Feedback progress">
-      <h3>Feedback progress</h3>
+      <h3 className="text-sm font-semibold">Feedback progress</h3>
       <p className="text-sm text-muted-foreground">Rubric version {data.round.version} · {data.cards.filter((card) => card.submittedAt).length} of {data.cards.length} submitted</p>
       {data.cards.map((card) => <div key={card.interviewerId} className="grid min-w-0 gap-1 rounded-lg border p-3">
         <p className="font-medium [overflow-wrap:anywhere]">{card.interviewerName}</p>
@@ -133,7 +133,7 @@ export function ApplicationScorecards({ id }: { id: string }) {
       round={data.round} busy={busy} closed={data.closed} onSave={request} />}
     {data && !data.round && !data.canManage && <p className="text-sm text-muted-foreground">No scorecard is available.</p>}
     {busy && !data && <p className="text-sm text-muted-foreground">Loading interview feedback…</p>}
-    <div id="scorecards-error" role="alert" className={error ? "text-sm text-destructive" : undefined}>{error}</div>
-    <div role="status" className={notice ? "text-sm text-muted-foreground" : undefined}>{notice}</div>
+    <div id="scorecards-error" role="alert" className={error ? "text-sm text-destructive" : "empty:-mt-5"}>{error}</div>
+    <div role="status" className="text-sm text-muted-foreground empty:-mt-5">{notice}</div>
   </CardContent></Card>;
 }

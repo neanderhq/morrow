@@ -114,9 +114,9 @@ export function ApplicationPipeline({
   }
 
   return <div className="grid min-w-0 gap-5 lg:grid-cols-2">
-    <Card>
+    <Card className="py-0">
       <CardContent className="grid gap-5 p-5">
-        <div><h2>Pipeline</h2><p className="mt-1 text-sm text-muted-foreground">Each application keeps its own stage history.</p></div>
+        <div><h2 className="text-sm font-semibold">Pipeline</h2><p className="mt-1 text-sm text-muted-foreground">Each application keeps its own stage history.</p></div>
         <div className="grid gap-2">
           <Label htmlFor="application-stage">Current stage</Label>
           <Select value={stage} onValueChange={(value) => void updateStage(value)} disabled={!canChangeStage || saving}>
@@ -126,14 +126,14 @@ export function ApplicationPipeline({
           {!canChangeStage && <p className="text-xs text-muted-foreground">You can view this application but cannot change its stage.</p>}
         </div>
         <div className="grid gap-3">
-          <h3>Stage history</h3>
+          <h3 className="text-sm font-semibold">Stage history</h3>
           {history.length ? <ol className="grid min-w-0 gap-0 border-l pl-4">{history.map((entry) => <li key={entry.id} className="relative min-w-0 border-b py-3 last:border-b-0"><span className="absolute -left-[1.3rem] top-4 size-2 rounded-full bg-primary" /><p className="break-words font-medium [overflow-wrap:anywhere]">{stages.find((item) => item.value === entry.toStage)?.label ?? entry.toStage}{entry.fromStage ? ` · from ${stages.find((item) => item.value === entry.fromStage)?.label ?? entry.fromStage}` : ""}</p><p className="mt-1 break-words text-xs text-muted-foreground [overflow-wrap:anywhere]">{entry.actorName || (entry.fromStage ? "Former staff member" : "Initial application")} · {formatStableDateTime(entry.createdAt)}</p></li>)}</ol> : <p className="text-sm text-muted-foreground">No stage history is available.</p>}
         </div>
       </CardContent>
     </Card>
-    <Card>
+    <Card className="py-0">
       <CardContent className="grid gap-5 p-5">
-        <div><h2>Team notes</h2><p className="mt-1 text-sm text-muted-foreground">Notes are visible to staff who can access this application.</p></div>
+        <div><h2 className="text-sm font-semibold">Team notes</h2><p className="mt-1 text-sm text-muted-foreground">Notes are visible to staff who can access this application.</p></div>
         <form onSubmit={(event) => void addNote(event)} className="grid gap-3">
           <Label htmlFor="application-note">Add a note</Label>
           <Textarea id="application-note" value={noteBody} onChange={(event) => setNoteBody(event.target.value)} rows={3} maxLength={5000} placeholder="Add context for your team…" required />
