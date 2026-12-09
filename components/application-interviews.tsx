@@ -74,9 +74,9 @@ export function ApplicationInterviews({ id }: { id: string }) {
     setCopyNotice(copied ? "Interview details copied. Share them with the candidate." : "Select and copy the interview details below.");
   }
 
-  return <Card id="manual-interviews"><CardContent className="grid min-w-0 gap-5 p-5">
+  return <Card className="py-0" id="manual-interviews"><CardContent className="grid min-w-0 gap-5 p-5">
     <div className="flex flex-wrap items-start justify-between gap-3">
-      <div><h2>Interviews</h2><p className="text-sm text-muted-foreground">Record an agreed time and share the details manually.</p></div>
+      <div><h2 className="text-sm font-semibold">Interviews</h2><p className="text-sm text-muted-foreground">Record an agreed time and share the details manually.</p></div>
       {data?.canManage && <Button type="button" disabled={data.closed || busy || editorOpen} onClick={(event) => openEditor(event, null)}>Schedule interview</Button>}
     </div>
     {data?.closed && <p className="text-sm text-muted-foreground">Reopen the job to schedule or reschedule.</p>}
@@ -124,7 +124,7 @@ export function ApplicationInterviews({ id }: { id: string }) {
       const cancelled = interview.status === "cancelled";
       return <section key={interview.id} className="grid min-w-0 gap-3 rounded-lg border p-4" aria-label={"Interview with " + interview.interviewerName}>
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="[overflow-wrap:anywhere]">{interview.interviewerName}</h3>
+          <h3 className="[overflow-wrap:anywhere] text-sm font-semibold">{interview.interviewerName}</h3>
           <span className="rounded-md bg-muted px-2 py-1 text-xs font-medium">{cancelled ? "Cancelled" : "Scheduled"}</span>
         </div>
         <p className="whitespace-pre-wrap text-sm [overflow-wrap:anywhere]">{copyDetails(data.jobTitle, interview)}</p>
@@ -151,7 +151,7 @@ export function ApplicationInterviews({ id }: { id: string }) {
     {copyFallback && <div className="grid gap-2"><Label htmlFor="interview-copy-text">Copyable interview details</Label>
       <textarea id="interview-copy-text" className={fieldStyle} rows={4} readOnly value={copyFallback} /></div>}
     {busy && !data && <p className="text-sm text-muted-foreground">Loading interviews…</p>}
-    <div id="interview-error" role="alert" className={error ? "text-sm text-destructive" : undefined}>{error}</div>
-    <div role="status" className="text-sm text-muted-foreground">{notice || copyNotice}</div>
+    <div id="interview-error" role="alert" className={error ? "text-sm text-destructive" : "empty:-mt-5"}>{error}</div>
+    <div role="status" className="text-sm text-muted-foreground empty:-mt-5">{notice || copyNotice}</div>
   </CardContent></Card>;
 }
