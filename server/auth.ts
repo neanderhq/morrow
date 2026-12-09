@@ -5,6 +5,7 @@ import { and, eq, gt, isNotNull } from "drizzle-orm";
 import { getDb } from "./db";
 import { account, session, user } from "./schema";
 import { verifyLegacyPassword } from "./legacy-password";
+import { importTenantPasswordUser, TenantPasswordEnrollmentError } from "./tenant-password-enrollment";
 
 type StaffIdentity = { id: string; email: string; name: string };
 const sessionLifetime = 7 * 24 * 60 * 60;
@@ -72,15 +73,24 @@ export function enrollmentId(scope: string, email: string) {
 }
 
 export async function enrollPassword(identity: StaffIdentity, password: string) {
-  const tenant = tenantAuth();
+  const { projectId, tenantId, emulator } = authConfiguration();
+  const enrollment = { uid: identity.id, email: identity.email, displayName: identity.name, password };
   try {
-    await tenant.createUser({ uid: identity.id, email: identity.email, displayName: identity.name, password });
+    if (emulator) {
+      await tenantAuth().createUser(enrollment);
+    } else {
+      await importTenantPasswordUser({ projectId, tenantId }, enrollment, async () => {
+        return (await applicationDefault().getAccessToken()).access_token;
+      });
+    }
   } catch (error) {
-    if (!["auth/uid-already-exists", "auth/email-already-exists"].includes(String(authErrorCode(error)))) throw error;
-    // A native create can succeed before the SQL transaction commits.
-    // Reuse that identity only after proving the same password and exact UID.
-    if (!(await verifyPassword(identity, password))) throw new Error("The account could not be enrolled.");
+    if (!(error instanceof TenantPasswordEnrollmentError) &&
+        !["auth/uid-already-exists", "auth/email-already-exists"].includes(String(authErrorCode(error)))) throw error;
   }
+  // A native write can succeed before the response arrives or the local transaction commits.
+  const token = await verifyPassword(identity, password);
+  if (!token) throw new Error("The account could not be enrolled.");
+  return token;
 }
 
 export async function authenticateStaff(identity: StaffIdentity, password: string) {
@@ -94,9 +104,8 @@ export async function authenticateStaff(identity: StaffIdentity, password: strin
     eq(account.userId, identity.id), eq(account.providerId, "credential"),
   )).limit(1);
   if (!legacy?.hash || !(await verifyLegacyPassword(legacy.hash, password)) || await managedUser(identity.id)) return null;
-  await enrollPassword(identity, password);
-  const enrolled = await verifyPassword(identity, password);
-  if (enrolled) await clearLegacyPassword(identity.id);
+  const enrolled = await enrollPassword(identity, password);
+  await clearLegacyPassword(identity.id);
   return enrolled;
 }
 
