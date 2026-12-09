@@ -1,3 +1,4 @@
+import { createHmac } from "node:crypto";
 import { and, eq, or, sql } from "drizzle-orm";
 import { getDb } from "../../../../../server/db";
 import { validEmail } from "../../../../../server/policy";
@@ -11,6 +12,10 @@ import { emailConfig, sendManagedEmail } from "../../../../../server/rejection-p
 
 const response = (error: string, status: number) => Response.json({ error }, { status });
 const resumeError = (error: string) => Response.json({ error, field: "resume" }, { status: 400 });
+const rateLimitResponse = (error: string, retryAfterSeconds: number) => Response.json({ error }, {
+  status: 429,
+  headers: { "Retry-After": String(retryAfterSeconds) },
+});
 type ApplyResult = { ok: true; id: string } | { ok: false; error: string; status: 404 | 409 | 410 };
 
 export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
@@ -53,17 +58,22 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
   const verificationCode = String(form.get("verificationCode") ?? "").trim();
   const limit = await consumeApplicationSubmission(verificationCode ? clientKey : `verification:${clientKey}`);
   if (!limit.accepted) {
-    return Response.json({ error: "Too many applications from this connection. Please wait before trying again." }, {
-      status: 429,
-      headers: { "Retry-After": String(limit.retryAfterSeconds) },
-    });
+    return rateLimitResponse("Too many applications from this connection. Please wait before trying again.", limit.retryAfterSeconds);
+  }
+
+  const config = verificationCode ? null : emailConfig();
+  if (config) {
+    const recipientKey = createHmac("sha256", secret).update(`application-verification-recipient:${email}`).digest("base64url");
+    const recipientLimit = await consumeApplicationSubmission(`recipient:${recipientKey}`);
+    if (!recipientLimit.accepted) {
+      return rateLimitResponse("Too many verification requests for this email address. Please wait before trying again.", recipientLimit.retryAfterSeconds);
+    }
   }
 
   return submitWithVerifiedEmail(
     { email, jobId, clientKey, secret },
     verificationCode,
     async (code) => {
-      const config = emailConfig();
       if (!config) return false;
       const result = await sendManagedEmail(config, {
         recipient: email,
