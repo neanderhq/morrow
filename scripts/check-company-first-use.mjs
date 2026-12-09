@@ -32,7 +32,7 @@ async function signIn(page, email) {
   await page.waitForURL('**/dashboard');
 }
 
-export async function checkCompanyFirstUse(browser, origin, capture, restart) {
+export async function checkCompanyFirstUse(browser, origin, capture, restart, setupCode) {
   const tag = randomUUID().slice(0, 8);
   const adminEmail = `company-${tag}@morrow.test`;
   const interviewerEmail = `reviewer-${tag}@morrow.test`;
@@ -81,6 +81,7 @@ export async function checkCompanyFirstUse(browser, origin, capture, restart) {
     await page.getByLabel('Your name').fill('Lena Sol');
     await page.getByLabel('Work email').fill(adminEmail);
     await page.getByLabel('Password', { exact: true }).fill(password);
+    await page.getByLabel('Workspace setup code').fill(setupCode);
     await company.fill('   ');
     await activate(page, page.getByRole('button', { name: 'Create workspace' }));
     await page.getByRole('alert').getByText(/enter a workspace name/i).waitFor();

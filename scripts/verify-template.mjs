@@ -276,10 +276,11 @@ async function main() {
         '--import', './tests/fixtures/phase1-setup-code.mjs',
         'scripts/check-phase1.mjs', bootstrapOrigin.origin,
       ], { env: { ...env, MORROW_PHASE1_SETUP_CODE: setupCode } });
+      const browserSetupCode = await issueSetupCode(bootstrapUrl.href);
       await checkCompanyFirstUse(browser, bootstrapOrigin.origin, null, async () => {
         await exec('docker', ['restart', `${name}-bootstrap`], { timeout: 60000 });
         await ready(bootstrapOrigin.origin);
-      });
+      }, browserSetupCode);
     } finally {
       await exec('docker', ['rm', '--force', `${name}-bootstrap`], { timeout: 30000 }).catch(() => {});
       await db.query(`DROP DATABASE "${bootstrapName}" WITH (FORCE)`);
