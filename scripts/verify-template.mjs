@@ -365,7 +365,12 @@ async function main() {
     }
     await checkBrowserJourneys(browser, context, origin.origin, JOB, verificationCode);
     await anonymous.close();
-    const integrationEnv = { ...process.env, PHASE2_ADMIN_EMAIL: 'admin@morrow.test', PHASE2_ADMIN_PASSWORD: password, PHASE3_ADMIN_EMAIL: 'admin@morrow.test', PHASE3_ADMIN_PASSWORD: password };
+    const integrationEnv = {
+      ...process.env,
+      PHASE2_ADMIN_EMAIL: 'admin@morrow.test', PHASE2_ADMIN_PASSWORD: password,
+      PHASE3_ADMIN_EMAIL: 'admin@morrow.test', PHASE3_ADMIN_PASSWORD: password,
+      MORROW_FIXTURE_MAILBOX_CONTAINER: name, MORROW_FIXTURE_MAILBOX_ORIGIN: applicationMailboxEndpoint,
+    };
     await run(process.execPath, ['scripts/check-phase2.mjs', origin.origin], { env: integrationEnv });
     await run(process.execPath, ['scripts/check-phase3.mjs', origin.origin], { env: integrationEnv });
     const featureCaptures = capture ? join(capture, 'next-recruiting') : null;
