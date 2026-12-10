@@ -363,7 +363,7 @@ async function main() {
       });
       assert.equal(limited.status(), attempt < 3 ? 401 : 429);
     }
-    await checkBrowserJourneys(browser, context, origin.origin, JOB);
+    await checkBrowserJourneys(browser, context, origin.origin, JOB, verificationCode);
     await anonymous.close();
     const integrationEnv = { ...process.env, PHASE2_ADMIN_EMAIL: 'admin@morrow.test', PHASE2_ADMIN_PASSWORD: password, PHASE3_ADMIN_EMAIL: 'admin@morrow.test', PHASE3_ADMIN_PASSWORD: password };
     await run(process.execPath, ['scripts/check-phase2.mjs', origin.origin], { env: integrationEnv });
