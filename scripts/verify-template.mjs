@@ -144,22 +144,28 @@ async function main() {
     AWS_REGION: 'us-east-1',
     NEANDER_EMAIL_FROM: fixtureSender,
   };
-  async function applicationMessages(recipient) {
+  async function applicationMessages(recipient, container = name) {
     const url = new URL('/messages', applicationMailboxEndpoint);
     url.searchParams.set('recipient', recipient);
-    const { stdout } = await exec('docker', ['exec', name, 'node', '-e',
+    const { stdout } = await exec('docker', ['exec', container, 'node', '-e',
       'fetch(process.argv[1]).then(r => { if (!r.ok) throw new Error("Mailbox unavailable"); return r.text(); }).then(console.log)', url.href]);
     return JSON.parse(stdout);
   }
-  async function startApplicationMailbox() {
-    await exec('docker', ['exec', '-d', name, 'node', '-e', applicationMailboxServer]);
+  async function startApplicationMailbox(container = name) {
+    await exec('docker', ['exec', '-d', container, 'node', '-e', applicationMailboxServer]);
     for (let attempt = 0; attempt < 20; attempt++) {
-      try { await applicationMessages('readiness@candidate.test'); return; }
+      try { await applicationMessages('readiness@candidate.test', container); return; }
       catch (error) {
         if (attempt === 19) throw error;
         await delay(250);
       }
     }
+  }
+  async function verificationCode(email, container) {
+    const messages = await applicationMessages(email, container);
+    const code = /Enter this code in your application form: (\d{13}\.[A-Za-z0-9_-]{22})/.exec(messages.at(-1) ?? '')?.[1];
+    assert.ok(code, 'Expected the verification code from the fixture mailbox');
+    return code;
   }
   try {
     emulator = await startAuthEmulator();
@@ -275,12 +281,6 @@ async function main() {
       fullName: 'Fictional Upload Candidate', email: `smoke-${randomUUID()}@candidate.test`,
       resume: { name: `sample.${extension}`, mimeType, buffer },
     });
-    async function verificationCode(email) {
-      const messages = await applicationMessages(email);
-      const code = /Enter this code in your application form: (\d{13}\.[A-Za-z0-9_-]{22})/.exec(messages.at(-1) ?? '')?.[1];
-      assert.ok(code, 'Expected the verification code from the fixture mailbox');
-      return code;
-    }
     async function withCode(fields) {
       return { ...fields, verificationCode: await verificationCode(fields.email) };
     }
@@ -435,7 +435,8 @@ async function main() {
     try {
       const env = { ...process.env, DATABASE_URL: bootstrapUrl.href, NEANDER_TEMPLATE_TEST_DATABASE_URL: bootstrapUrl.href };
       await run(process.execPath, ['.neander/migrate.mjs'], { env });
-      await start(`${name}-bootstrap`, bootstrapOrigin.origin, bootstrapUrl.href);
+      await start(`${name}-bootstrap`, bootstrapOrigin.origin, bootstrapUrl.href, mailEnvironmentFile);
+      await startApplicationMailbox(`${name}-bootstrap`);
       const setupCode = await issueSetupCode(bootstrapUrl.href);
       await run(process.execPath, [
         '--import', './tests/fixtures/phase1-setup-code.mjs',
@@ -445,7 +446,7 @@ async function main() {
       await checkCompanyFirstUse(browser, bootstrapOrigin.origin, null, async () => {
         await exec('docker', ['restart', `${name}-bootstrap`], { timeout: 60000 });
         await ready(bootstrapOrigin.origin);
-      }, browserSetupCode);
+      }, browserSetupCode, (email) => verificationCode(email, `${name}-bootstrap`));
     } finally {
       await exec('docker', ['rm', '--force', `${name}-bootstrap`], { timeout: 30000 }).catch(() => {});
       await db.query(`DROP DATABASE "${bootstrapName}" WITH (FORCE)`);
