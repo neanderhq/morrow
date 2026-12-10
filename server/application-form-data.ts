@@ -53,7 +53,7 @@ export async function readApplicationForm(
   if (!attempt.accepted) return applicationRateLimitResponse(attempt.retryAfterSeconds);
 
   const invalidForm = () => Response.json({ error: "Complete the application form and try again." }, { status: 400 });
-  const tooLarge = () => Response.json({ error: "The application exceeds the upload size limit." }, { status: 413 });
+  const tooLarge = () => Response.json({ error: "Resume must be 5 MB or smaller.", field: "resume" }, { status: 413 });
   const { body, headers } = request;
   if (!body) return invalidForm();
 

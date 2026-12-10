@@ -321,6 +321,7 @@ test("oversized application bodies are canceled before multipart parsing", async
     const result = await readApplicationForm(new Request("https://recruiting.example", init), consumeAttempt);
     assert.ok(result instanceof Response);
     assert.equal(result.status, 413);
+    assert.deepEqual(await result.json(), { error: "Resume must be 5 MB or smaller.", field: "resume" });
     assert.equal(canceled, true);
     assert.equal(reads, contentLength === String(MAX_APPLICATION_BYTES + 1) ? 0 : 2);
   }
