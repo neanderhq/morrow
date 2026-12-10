@@ -1,7 +1,7 @@
 import { and, lt, ne, sql } from "drizzle-orm";
 import { getDb } from "./db";
 import { applicationSubmissionLimits } from "./schema";
-import { APPLICATION_SUBMISSION_LIMIT, APPLICATION_SUBMISSION_WINDOW_MS } from "./application-rate-limit-policy";
+import { APPLICATION_SUBMISSION_WINDOW_MS, createRecruitingRateLimiter } from "./application-rate-limit-policy";
 
 export { APPLICATION_SUBMISSION_LIMIT, APPLICATION_SUBMISSION_WINDOW_MS, applicationSubmissionClientKey, applicationClientIdentitySetCookie, issueApplicationClientIdentity, shouldAcceptApplicationSubmission, verifyApplicationClientIdentity } from "./application-rate-limit-policy";
 let nextCleanupAt = 0;
@@ -13,11 +13,10 @@ export function consumeApplicationVerificationMail() {
   return consumeRecruitingRequest(verificationMailKey, verificationMailDailyLimit, verificationMailWindowMs);
 }
 
-export function consumeApplicationSubmission(clientKeyHash: string, now = new Date()) {
-  return consumeRecruitingRequest(clientKeyHash, APPLICATION_SUBMISSION_LIMIT, APPLICATION_SUBMISSION_WINDOW_MS, now);
-}
+export const { consumeApplicationAttempt, consumeApplicationSubmission, consumeRecruitingRequest } =
+  createRecruitingRateLimiter(recordRecruitingRequest);
 
-export async function consumeRecruitingRequest(clientKeyHash: string, requestLimit: number, windowMs: number, now = new Date()) {
+async function recordRecruitingRequest(clientKeyHash: string, requestLimit: number, windowMs: number, now: Date) {
   const db = getDb();
   const resetBefore = new Date(now.getTime() - windowMs);
   const [limit] = await db.insert(applicationSubmissionLimits).values({
@@ -40,8 +39,5 @@ export async function consumeRecruitingRequest(clientKeyHash: string, requestLim
     ));
   }
 
-  return {
-    accepted: limit.requestCount <= requestLimit,
-    retryAfterSeconds: Math.max(1, Math.ceil((limit.windowStartedAt.getTime() + windowMs - now.getTime()) / 1000)),
-  };
+  return limit;
 }

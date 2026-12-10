@@ -121,6 +121,14 @@ export async function checkBrowserJourneys(browser, admin, origin, jobId, verifi
     assert.ok(described, 'Resume announces its validation error');
     assert.equal(await emailField.inputValue(), email);
     assert.equal(await applicant.getByLabel('Full name', { exact: true }).inputValue(), 'Fictional Browser Applicant');
+    await resume.setInputFiles({ name: 'oversized.pdf', mimeType: 'application/pdf', buffer: Buffer.alloc(5 * 1024 * 1024 + 65 * 1024) });
+    const oversized = applicant.waitForResponse(response => response.url().endsWith('/applications') && response.request().method() === 'POST');
+    await submit.press('Enter');
+    assert.equal((await oversized).status(), 413);
+    await applicant.getByRole('alert').filter({ hasText: 'Resume must be 5 MB or smaller.' }).waitFor();
+    await applicant.waitForFunction(() => document.activeElement?.id === 'resume');
+    assert.match(await resume.getAttribute('aria-describedby') || '', /\bresume-error\b/);
+    assert.equal(await emailField.inputValue(), email);
     await resume.setInputFiles({ name: 'sample.pdf', mimeType: 'application/pdf', buffer: makePdf() });
     await sendCode.press('Enter');
     await applicant.getByRole('status').filter({ hasText: 'Check your email for a verification code.' }).waitFor();

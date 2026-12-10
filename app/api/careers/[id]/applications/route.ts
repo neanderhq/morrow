@@ -6,19 +6,16 @@ import { candidateProfileName, isUuid, normalizeApplicantEmail, validWebUrl } fr
 import { MAX_RESUME_BYTES, validateResumeBytes } from "../../../../../server/resume-validation";
 import { applicationStageHistory, applications, auditEvents, candidates, jobs, workspaces } from "../../../../../server/schema";
 import { sameOrigin } from "../../../../../server/http";
-import { applicationSubmissionClientKey, consumeApplicationSubmission, consumeApplicationVerificationMail } from "../../../../../server/application-rate-limit";
+import { consumeApplicationAttempt, consumeApplicationSubmission, consumeApplicationVerificationMail } from "../../../../../server/application-rate-limit";
+import { applicationRateLimitResponse, createApplicationPost } from "../../../../../server/application-form-data";
 import { submitWithVerifiedEmail } from "../../../../../server/application-email-verification";
 import { emailConfig, sendManagedEmail } from "../../../../../server/rejection-provider";
 
 const response = (error: string, status: number) => Response.json({ error }, { status });
 const resumeError = (error: string) => Response.json({ error, field: "resume" }, { status: 400 });
-const rateLimitResponse = (error: string, retryAfterSeconds: number) => Response.json({ error }, {
-  status: 429,
-  headers: { "Retry-After": String(retryAfterSeconds) },
-});
 type ApplyResult = { ok: true; id: string } | { ok: false; error: string; status: 404 | 409 | 410 };
 
-export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
+async function loadJob(request: Request, context: { params: Promise<{ id: string }> }) {
   if (!sameOrigin(request)) return response("Request origin was not accepted.", 403);
   const { id: jobId } = await context.params;
   if (!isUuid(jobId)) return response("Job not found.", 404);
@@ -29,13 +26,10 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
   if (!job) return response("Job not found.", 404);
   if (job.state === "closed") return response("This job is no longer accepting applications.", 410);
   if (job.state !== "published") return response("This job is not accepting applications.", 404);
+  return { db, job, jobId };
+}
 
-  const secret = process.env.BETTER_AUTH_SECRET ?? "";
-  const clientKey = applicationSubmissionClientKey(request.headers, secret);
-  if (!clientKey) return response("Please refresh the application form and try again.", 403);
-
-  const form = await request.formData().catch(() => null);
-  if (!form) return response("Complete the application form and try again.", 400);
+async function validateApplication(form: FormData) {
   const fullName = String(form.get("fullName") ?? "").trim();
   const email = normalizeApplicantEmail(String(form.get("email") ?? ""));
   const phone = String(form.get("phone") ?? "").trim();
@@ -53,98 +47,106 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
   const fileBytes = Buffer.from(await file.arrayBuffer());
   const validation = validateResumeBytes(fileBytes);
   if (!validation.ok) return resumeError(validation.error);
-  const resumeName = file.name;
-  const resumeType = validation.type;
   const verificationCode = String(form.get("verificationCode") ?? "").trim();
-  const limit = await consumeApplicationSubmission(verificationCode ? clientKey : `verification:${clientKey}`);
-  if (!limit.accepted) {
-    return rateLimitResponse("Too many applications from this connection. Please wait before trying again.", limit.retryAfterSeconds);
-  }
+  return { fullName, email, phone, portfolioUrl, coverNote, fileBytes, resumeName: file.name, resumeType: validation.type, verificationCode };
+}
 
-  const config = verificationCode ? null : emailConfig();
-  if (config) {
-    const recipientKey = createHmac("sha256", secret).update(`application-verification-recipient:${email}`).digest("base64url");
-    const recipientLimit = await consumeApplicationSubmission(`recipient:${recipientKey}`);
-    if (!recipientLimit.accepted) {
-      return rateLimitResponse("Too many verification requests for this email address. Please wait before trying again.", recipientLimit.retryAfterSeconds);
-    }
-    const mailLimit = await consumeApplicationVerificationMail();
-    if (!mailLimit.accepted) {
-      return rateLimitResponse("Verification email is temporarily limited. Please try again later.", mailLimit.retryAfterSeconds);
-    }
-  }
-
-  return submitWithVerifiedEmail(
-    { email, jobId, clientKey, secret },
-    verificationCode,
-    async (code) => {
-      if (!config) return false;
-      const result = await sendManagedEmail(config, {
-        recipient: email,
-        sender: config.from,
-        subject: "Verify your application email",
-        body: `Enter this code in your application form: ${code}\n\nThe code expires in 15 minutes. If you did not request it, you can ignore this email.`,
-        htmlBody: null,
+async function saveApplication(
+  { db, job, jobId }: Exclude<Awaited<ReturnType<typeof loadJob>>, Response>,
+  { fullName, email, phone, portfolioUrl, coverNote, fileBytes, resumeName, resumeType }: Exclude<Awaited<ReturnType<typeof validateApplication>>, Response>,
+) {
+  try {
+    const application: ApplyResult = await db.transaction(async (tx) => {
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${jobId}))`);
+      const [currentJob] = await tx.select({ workspaceId: jobs.workspaceId, state: jobs.state, title: jobs.title })
+        .from(jobs).where(and(eq(jobs.id, jobId), eq(jobs.workspaceId, job.workspaceId))).limit(1);
+      if (!currentJob || currentJob.state === "draft") return { ok: false as const, error: "This job is not accepting applications.", status: 404 as const };
+      if (currentJob.state === "closed") return { ok: false as const, error: "This job is no longer accepting applications.", status: 410 as const };
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${job.workspaceId}), hashtext(${email}))`);
+      const [candidate] = await tx.select({ id: candidates.id, name: candidates.name }).from(candidates)
+        .where(and(eq(candidates.workspaceId, job.workspaceId), sql`lower(${candidates.email}) = ${email}`)).limit(1);
+      const duplicateConditions = [eq(applications.applicantEmail, email)];
+      if (candidate) duplicateConditions.push(eq(applications.candidateId, candidate.id));
+      const [existing] = await tx.select({ id: applications.id }).from(applications)
+        .where(and(eq(applications.workspaceId, job.workspaceId), eq(applications.jobId, jobId), or(...duplicateConditions))).limit(1);
+      if (existing) return { ok: false as const, error: "You’ve already applied for this job with that email address.", status: 409 as const };
+      const candidateName = candidateProfileName(candidate?.name ?? null, fullName);
+      const savedCandidate = candidate ?? (await tx.insert(candidates).values({
+        workspaceId: job.workspaceId, name: candidateName, email,
+      }).returning({ id: candidates.id }))[0];
+      const [savedApplication] = await tx.insert(applications).values({
+        workspaceId: job.workspaceId,
+        jobId,
+        candidateId: savedCandidate.id,
+        applicantName: fullName,
+        applicantEmail: email,
+        phone: phone || null,
+        portfolioUrl: portfolioUrl || null,
+        coverNote: coverNote || null,
+        resumeData: fileBytes,
+        resumeName,
+        resumeType,
+      }).returning({ id: applications.id });
+      await tx.insert(applicationStageHistory).values({
+        workspaceId: job.workspaceId,
+        applicationId: savedApplication.id,
+        fromStage: null,
+        toStage: "applied",
+        actorUserId: null,
       });
-      return result.status === "accepted";
-    },
-    saveApplication,
-  );
-
-  async function saveApplication() {
-    try {
-      const application: ApplyResult = await db.transaction(async (tx) => {
-        await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${jobId}))`);
-        const [currentJob] = await tx.select({ workspaceId: jobs.workspaceId, state: jobs.state, title: jobs.title })
-          .from(jobs).where(and(eq(jobs.id, jobId), eq(jobs.workspaceId, job.workspaceId))).limit(1);
-        if (!currentJob || currentJob.state === "draft") return { ok: false as const, error: "This job is not accepting applications.", status: 404 as const };
-        if (currentJob.state === "closed") return { ok: false as const, error: "This job is no longer accepting applications.", status: 410 as const };
-        await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${job.workspaceId}), hashtext(${email}))`);
-        const [candidate] = await tx.select({ id: candidates.id, name: candidates.name }).from(candidates)
-          .where(and(eq(candidates.workspaceId, job.workspaceId), sql`lower(${candidates.email}) = ${email}`)).limit(1);
-        const duplicateConditions = [eq(applications.applicantEmail, email)];
-        if (candidate) duplicateConditions.push(eq(applications.candidateId, candidate.id));
-        const [existing] = await tx.select({ id: applications.id }).from(applications)
-          .where(and(eq(applications.workspaceId, job.workspaceId), eq(applications.jobId, jobId), or(...duplicateConditions))).limit(1);
-        if (existing) return { ok: false as const, error: "You’ve already applied for this job with that email address.", status: 409 as const };
-        const candidateName = candidateProfileName(candidate?.name ?? null, fullName);
-        const savedCandidate = candidate ?? (await tx.insert(candidates).values({
-          workspaceId: job.workspaceId, name: candidateName, email,
-        }).returning({ id: candidates.id }))[0];
-        const [savedApplication] = await tx.insert(applications).values({
-          workspaceId: job.workspaceId,
-          jobId,
-          candidateId: savedCandidate.id,
-          applicantName: fullName,
-          applicantEmail: email,
-          phone: phone || null,
-          portfolioUrl: portfolioUrl || null,
-          coverNote: coverNote || null,
-          resumeData: fileBytes,
-          resumeName,
-          resumeType,
-        }).returning({ id: applications.id });
-        await tx.insert(applicationStageHistory).values({
-          workspaceId: job.workspaceId,
-          applicationId: savedApplication.id,
-          fromStage: null,
-          toStage: "applied",
-          actorUserId: null,
-        });
-        await tx.insert(auditEvents).values({
-          workspaceId: job.workspaceId, actorUserId: null, action: "application.received", entityType: "application", entityId: savedApplication.id,
-          details: { jobId, jobTitle: currentJob.title, applicantName: fullName, applicantEmail: email },
-        });
-        return { ok: true as const, id: savedApplication.id };
+      await tx.insert(auditEvents).values({
+        workspaceId: job.workspaceId, actorUserId: null, action: "application.received", entityType: "application", entityId: savedApplication.id,
+        details: { jobId, jobTitle: currentJob.title, applicantName: fullName, applicantEmail: email },
       });
-      if (!application.ok) return response(application.error, application.status);
-      return Response.json({ applicationId: application.id }, { status: 201 });
-    } catch (error) {
-      if (typeof error === "object" && error !== null && "code" in error && error.code === "23505") {
-        return response("You’ve already applied for this job with that email address.", 409);
-      }
-      console.error("Unable to save application", error);
-      return response("We could not save your application. Please try again.", 500);
+      return { ok: true as const, id: savedApplication.id };
+    });
+    if (!application.ok) return response(application.error, application.status);
+    return Response.json({ applicationId: application.id }, { status: 201 });
+  } catch (error) {
+    if (typeof error === "object" && error !== null && "code" in error && error.code === "23505") {
+      return response("You’ve already applied for this job with that email address.", 409);
     }
+    console.error("Unable to save application", error);
+    return response("We could not save your application. Please try again.", 500);
   }
 }
+
+export const POST = createApplicationPost({
+  loadJob,
+  getClientSecret: () => process.env.BETTER_AUTH_SECRET ?? "",
+  limiter: { consumeApplicationAttempt },
+  validate: validateApplication,
+  async submit(job, submission, { clientKey, secret }) {
+    const { email, verificationCode } = submission;
+    const limit = await consumeApplicationSubmission(verificationCode ? clientKey : `verification:${clientKey}`);
+    if (!limit.accepted) return applicationRateLimitResponse(limit.retryAfterSeconds);
+    const config = verificationCode ? null : emailConfig();
+    if (config) {
+      const recipientKey = createHmac("sha256", secret).update(`application-verification-recipient:${email}`).digest("base64url");
+      const recipient = await consumeApplicationSubmission(`recipient:${recipientKey}`);
+      if (!recipient.accepted) {
+        return applicationRateLimitResponse(recipient.retryAfterSeconds, "Too many verification requests for this email address. Please wait before trying again.");
+      }
+      const mail = await consumeApplicationVerificationMail();
+      if (!mail.accepted) {
+        return applicationRateLimitResponse(mail.retryAfterSeconds, "Verification email is temporarily limited. Please try again later.");
+      }
+    }
+    return submitWithVerifiedEmail(
+      { email, jobId: job.jobId, clientKey, secret },
+      verificationCode,
+      async (code) => {
+        if (!config) return false;
+        const result = await sendManagedEmail(config, {
+          recipient: email,
+          sender: config.from,
+          subject: "Verify your application email",
+          body: `Enter this code in your application form: ${code}\n\nThe code expires in 15 minutes. If you did not request it, you can ignore this email.`,
+          htmlBody: null,
+        });
+        return result.status === "accepted";
+      },
+      () => saveApplication(job, submission),
+    );
+  },
+});
