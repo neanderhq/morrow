@@ -5,13 +5,14 @@ import { candidateProfileName, isUuid, normalizeApplicantEmail, validWebUrl } fr
 import { MAX_RESUME_BYTES, validateResumeBytes } from "../../../../../server/resume-validation";
 import { applicationStageHistory, applications, auditEvents, candidates, jobs, workspaces } from "../../../../../server/schema";
 import { sameOrigin } from "../../../../../server/http";
-import { applicationSubmissionClientKey, consumeApplicationSubmission } from "../../../../../server/application-rate-limit";
+import { consumeApplicationAttempt, consumeApplicationSubmission } from "../../../../../server/application-rate-limit";
+import { createApplicationPost } from "../../../../../server/application-form-data";
 
 const response = (error: string, status: number) => Response.json({ error }, { status });
 const resumeError = (error: string) => Response.json({ error, field: "resume" }, { status: 400 });
 type ApplyResult = { ok: true; id: string } | { ok: false; error: string; status: 404 | 409 | 410 };
 
-export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
+async function loadJob(request: Request, context: { params: Promise<{ id: string }> }) {
   if (!sameOrigin(request)) return response("Request origin was not accepted.", 403);
   const { id: jobId } = await context.params;
   if (!isUuid(jobId)) return response("Job not found.", 404);
@@ -22,12 +23,10 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
   if (!job) return response("Job not found.", 404);
   if (job.state === "closed") return response("This job is no longer accepting applications.", 410);
   if (job.state !== "published") return response("This job is not accepting applications.", 404);
+  return { db, job, jobId };
+}
 
-  const clientKey = applicationSubmissionClientKey(request.headers, process.env.BETTER_AUTH_SECRET ?? "");
-  if (!clientKey) return response("Please refresh the application form and try again.", 403);
-
-  const form = await request.formData().catch(() => null);
-  if (!form) return response("Complete the application form and try again.", 400);
+async function validateApplication(form: FormData) {
   const fullName = String(form.get("fullName") ?? "").trim();
   const email = normalizeApplicantEmail(String(form.get("email") ?? ""));
   const phone = String(form.get("phone") ?? "").trim();
@@ -45,14 +44,13 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
   const fileBytes = Buffer.from(await file.arrayBuffer());
   const validation = validateResumeBytes(fileBytes);
   if (!validation.ok) return resumeError(validation.error);
-  const limit = await consumeApplicationSubmission(clientKey);
-  if (!limit.accepted) {
-    return Response.json({ error: "Too many applications from this connection. Please wait before trying again." }, {
-      status: 429,
-      headers: { "Retry-After": String(limit.retryAfterSeconds) },
-    });
-  }
+  return { fullName, email, phone, portfolioUrl, coverNote, fileBytes, resumeName: file.name, resumeType: validation.type };
+}
 
+async function saveApplication(
+  { db, job, jobId }: Exclude<Awaited<ReturnType<typeof loadJob>>, Response>,
+  { fullName, email, phone, portfolioUrl, coverNote, fileBytes, resumeName, resumeType }: Exclude<Awaited<ReturnType<typeof validateApplication>>, Response>,
+) {
   try {
     const application: ApplyResult = await db.transaction(async (tx) => {
       await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${jobId}))`);
@@ -82,8 +80,8 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
         portfolioUrl: portfolioUrl || null,
         coverNote: coverNote || null,
         resumeData: fileBytes,
-        resumeName: file.name,
-        resumeType: validation.type,
+        resumeName,
+        resumeType,
       }).returning({ id: applications.id });
       await tx.insert(applicationStageHistory).values({
         workspaceId: job.workspaceId,
@@ -108,3 +106,11 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     return response("We could not save your application. Please try again.", 500);
   }
 }
+
+export const POST = createApplicationPost({
+  loadJob,
+  getClientSecret: () => process.env.BETTER_AUTH_SECRET ?? "",
+  limiter: { consumeApplicationAttempt, consumeApplicationSubmission },
+  validate: validateApplication,
+  save: saveApplication,
+});
