@@ -6,7 +6,7 @@ import { candidateProfileName, isUuid, normalizeApplicantEmail, validWebUrl } fr
 import { MAX_RESUME_BYTES, validateResumeBytes } from "../../../../../server/resume-validation";
 import { applicationStageHistory, applications, auditEvents, candidates, jobs, workspaces } from "../../../../../server/schema";
 import { sameOrigin } from "../../../../../server/http";
-import { applicationSubmissionClientKey, consumeApplicationSubmission } from "../../../../../server/application-rate-limit";
+import { applicationSubmissionClientKey, consumeApplicationSubmission, consumeApplicationVerificationMail } from "../../../../../server/application-rate-limit";
 import { submitWithVerifiedEmail } from "../../../../../server/application-email-verification";
 import { emailConfig, sendManagedEmail } from "../../../../../server/rejection-provider";
 
@@ -67,6 +67,10 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     const recipientLimit = await consumeApplicationSubmission(`recipient:${recipientKey}`);
     if (!recipientLimit.accepted) {
       return rateLimitResponse("Too many verification requests for this email address. Please wait before trying again.", recipientLimit.retryAfterSeconds);
+    }
+    const mailLimit = await consumeApplicationVerificationMail();
+    if (!mailLimit.accepted) {
+      return rateLimitResponse("Verification email is temporarily limited. Please try again later.", mailLimit.retryAfterSeconds);
     }
   }
 

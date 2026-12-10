@@ -340,6 +340,27 @@ async function main() {
       assert.equal((await applicationMessages(recipient.email)).length, 5);
       await json(await postApplication(secondSender, uploadFields('pdf', 'application/pdf', makePdf())), 202);
       await json(await postApplication(secondSender, await withCode(recipient)), 201);
+      const sharedKey = 'verification:deployment';
+      const { rows: [savedBudget] } = await db.query(
+        'SELECT window_started_at, request_count FROM application_submission_limit WHERE client_key_hash=$1', [sharedKey]);
+      assert.ok(savedBudget);
+      await db.query('UPDATE application_submission_limit SET request_count=59 WHERE client_key_hash=$1', [sharedKey]);
+      try {
+        await firstSender.clearCookies();
+        await secondSender.clearCookies();
+        await issueIdentity(firstSender);
+        await issueIdentity(secondSender);
+        const allowed = uploadFields('pdf', 'application/pdf', makePdf());
+        const blocked = uploadFields('pdf', 'application/pdf', makePdf());
+        await json(await postApplication(firstSender, allowed), 202);
+        const response = await postApplication(secondSender, blocked, otherJob.id);
+        assert.match((await json(response, 429)).error, /Verification email is temporarily limited/);
+        assert.equal((await applicationMessages(allowed.email)).length, 1);
+        assert.deepEqual(await applicationMessages(blocked.email), []);
+      } finally {
+        await db.query('UPDATE application_submission_limit SET request_count=$2 WHERE client_key_hash=$1',
+          [sharedKey, savedBudget.request_count]);
+      }
     } finally {
       await firstSender.close();
       await secondSender.close();

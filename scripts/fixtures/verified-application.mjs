@@ -20,11 +20,11 @@ export async function verifiedApplication(origin, path, form) {
   assert.match(container ?? '', /^morrow-check-[0-9a-f-]+$/);
   const url = new URL('/messages', mailbox);
   assert.equal(url.hostname, '127.0.0.1');
-  url.searchParams.set('recipient', form.get('email'));
+  url.searchParams.set('recipient', String(form.get('email')).trim().toLowerCase());
   const { stdout } = await exec('docker', ['exec', container, 'node', '-e',
     'fetch(process.argv[1]).then(async r => { if (!r.ok) throw new Error("Fixture mailbox unavailable"); console.log(await r.text()); })', url.href], { timeout: 10_000 });
   const message = JSON.parse(stdout).at(-1);
-  const code = message?.match(/^Enter this code in your application form: (\S+)/)?.[1];
+  const code = message?.match(/^Enter this code in your application form: (\d{13}\.[A-Za-z0-9_-]{22})/)?.[1];
   assert.ok(code, 'The isolated mailbox must receive a verification code');
   form.set('verificationCode', code);
   return submit();
