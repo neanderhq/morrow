@@ -134,7 +134,8 @@ async function main() {
     const port = new URL(url).port || 80;
     const network = process.platform === 'linux' ? ['--network', 'host', '--env', `PORT=${port}`] : ['--publish', `127.0.0.1:${port}:8080`];
     await exec('docker', ['run', '--detach', '--name', containerName, '--mount', `type=bind,src=${file},dst=/run/secrets/neander_environment,readonly`, ...network, image], { timeout: 60000 });
-    names.push(containerName); await ready(url);
+    if (!names.includes(containerName)) names.push(containerName);
+    await ready(url);
   }
   async function json(response, status = 200) { assert.equal(response.status(), status, await response.text()); return response.json(); }
   const mailEnvironment = {
@@ -394,6 +395,8 @@ async function main() {
     };
     await run(process.execPath, ['scripts/check-phase2.mjs', origin.origin], { env: integrationEnv });
     await run(process.execPath, ['scripts/check-phase3.mjs', origin.origin], { env: integrationEnv });
+    await exec('docker', ['rm', '--force', name], { timeout: 30000 });
+    await start(name, origin.origin, databaseUrl);
     const featureCaptures = capture ? join(capture, 'next-recruiting') : null;
     await checkNextRecruiting(browser, context, origin.origin, password, featureCaptures, db, restart);
     await context.close();
