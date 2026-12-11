@@ -92,8 +92,9 @@ export async function checkCompanyFirstUse(browser, origin, capture, restart, ad
     await page.getByLabel('Password', { exact: true }).fill(password);
     await company.fill('   ');
     await activate(page, page.getByRole('button', { name: 'Create workspace' }));
-    await page.getByRole('alert').getByText(/enter a workspace name/i).waitFor();
-    assert.ok(await page.getByRole('alert').evaluate((node) => node === document.activeElement));
+    const rejection = page.getByRole('alert').filter({ hasText: /enter a workspace name/i });
+    await rejection.waitFor();
+    assert.ok(await rejection.evaluate((node) => node === document.activeElement));
     assert.equal(await page.getByLabel('Your name').inputValue(), 'Lena Sol');
     assert.equal(await page.getByLabel('Work email').inputValue(), adminEmail);
     await company.fill('Juniper Instruments');
