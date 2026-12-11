@@ -1,3 +1,4 @@
+import { createHmac } from "node:crypto";
 import { and, eq, or, sql } from "drizzle-orm";
 import { getDb } from "../../../../../server/db";
 import { validEmail } from "../../../../../server/policy";
@@ -5,8 +6,10 @@ import { candidateProfileName, isUuid, normalizeApplicantEmail, validWebUrl } fr
 import { MAX_RESUME_BYTES, validateResumeBytes } from "../../../../../server/resume-validation";
 import { applicationStageHistory, applications, auditEvents, candidates, jobs, workspaces } from "../../../../../server/schema";
 import { sameOrigin } from "../../../../../server/http";
-import { consumeApplicationAttempt, consumeApplicationSubmission } from "../../../../../server/application-rate-limit";
-import { createApplicationPost } from "../../../../../server/application-form-data";
+import { consumeApplicationAttempt, consumeApplicationSubmission, consumeApplicationVerificationMail } from "../../../../../server/application-rate-limit";
+import { applicationRateLimitResponse, createApplicationPost } from "../../../../../server/application-form-data";
+import { submitWithVerifiedEmail } from "../../../../../server/application-email-verification";
+import { emailConfig, sendManagedEmail } from "../../../../../server/rejection-provider";
 
 const response = (error: string, status: number) => Response.json({ error }, { status });
 const resumeError = (error: string) => Response.json({ error, field: "resume" }, { status: 400 });
@@ -44,7 +47,8 @@ async function validateApplication(form: FormData) {
   const fileBytes = Buffer.from(await file.arrayBuffer());
   const validation = validateResumeBytes(fileBytes);
   if (!validation.ok) return resumeError(validation.error);
-  return { fullName, email, phone, portfolioUrl, coverNote, fileBytes, resumeName: file.name, resumeType: validation.type };
+  const verificationCode = String(form.get("verificationCode") ?? "").trim();
+  return { fullName, email, phone, portfolioUrl, coverNote, fileBytes, resumeName: file.name, resumeType: validation.type, verificationCode };
 }
 
 async function saveApplication(
@@ -110,7 +114,39 @@ async function saveApplication(
 export const POST = createApplicationPost({
   loadJob,
   getClientSecret: () => process.env.BETTER_AUTH_SECRET ?? "",
-  limiter: { consumeApplicationAttempt, consumeApplicationSubmission },
+  limiter: { consumeApplicationAttempt },
   validate: validateApplication,
-  save: saveApplication,
+  async submit(job, submission, { clientKey, secret }) {
+    const { email, verificationCode } = submission;
+    const limit = await consumeApplicationSubmission(verificationCode ? clientKey : `verification:${clientKey}`);
+    if (!limit.accepted) return applicationRateLimitResponse(limit.retryAfterSeconds);
+    const config = verificationCode ? null : emailConfig();
+    if (config) {
+      const recipientKey = createHmac("sha256", secret).update(`application-verification-recipient:${email}`).digest("base64url");
+      const recipient = await consumeApplicationSubmission(`recipient:${recipientKey}`);
+      if (!recipient.accepted) {
+        return applicationRateLimitResponse(recipient.retryAfterSeconds, "Too many verification requests for this email address. Please wait before trying again.");
+      }
+      const mail = await consumeApplicationVerificationMail();
+      if (!mail.accepted) {
+        return applicationRateLimitResponse(mail.retryAfterSeconds, "Verification email is temporarily limited. Please try again later.");
+      }
+    }
+    return submitWithVerifiedEmail(
+      { email, jobId: job.jobId, clientKey, secret },
+      verificationCode,
+      async (code) => {
+        if (!config) return false;
+        const result = await sendManagedEmail(config, {
+          recipient: email,
+          sender: config.from,
+          subject: "Verify your application email",
+          body: `Enter this code in your application form: ${code}\n\nThe code expires in 15 minutes. If you did not request it, you can ignore this email.`,
+          htmlBody: null,
+        });
+        return result.status === "accepted";
+      },
+      () => saveApplication(job, submission),
+    );
+  },
 });

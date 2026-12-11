@@ -24,10 +24,18 @@ const definiteRefusal = new Set([
   "SendingPausedException", "TooManyRequestsException",
 ]);
 
-export async function sendRejectionEmail(config: EmailConfig, id: string, message: {
+type EmailMessage = {
   recipient: string; sender: string; subject: string; body: string; htmlBody: string | null;
-}): Promise<DispatchResult> {
+};
+
+export function sendRejectionEmail(config: EmailConfig, id: string, message: EmailMessage) {
   // SES has no idempotency key. The database claim owns replay protection.
+  return sendManagedEmail(config, message, [{ Name: "MorrowRejectionId", Value: id }]);
+}
+
+export async function sendManagedEmail(
+  config: EmailConfig, message: EmailMessage, tags?: { Name: string; Value: string }[],
+): Promise<DispatchResult> {
   const client = new SESv2Client({
     region: config.region, maxAttempts: 1,
     ...(config.endpoint ? { endpoint: config.endpoint, credentials: {
@@ -46,7 +54,7 @@ export async function sendRejectionEmail(config: EmailConfig, id: string, messag
           ...(message.htmlBody === null ? {} : { Html: { Data: message.htmlBody, Charset: "UTF-8" } }),
         },
       } },
-      EmailTags: [{ Name: "MorrowRejectionId", Value: id }],
+      EmailTags: tags,
     }), { abortSignal: AbortSignal.timeout(8000) });
     if (result.MessageId && result.MessageId.length <= 255) {
       return { status: "accepted", id: result.MessageId, reason: null };

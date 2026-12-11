@@ -1,10 +1,17 @@
-import { lt, sql } from "drizzle-orm";
+import { and, lt, ne, sql } from "drizzle-orm";
 import { getDb } from "./db";
 import { applicationSubmissionLimits } from "./schema";
 import { APPLICATION_SUBMISSION_WINDOW_MS, createRecruitingRateLimiter } from "./application-rate-limit-policy";
 
 export { APPLICATION_SUBMISSION_LIMIT, APPLICATION_SUBMISSION_WINDOW_MS, applicationSubmissionClientKey, applicationClientIdentitySetCookie, issueApplicationClientIdentity, shouldAcceptApplicationSubmission, verifyApplicationClientIdentity } from "./application-rate-limit-policy";
 let nextCleanupAt = 0;
+const verificationMailKey = "verification:deployment";
+const verificationMailDailyLimit = 60;
+const verificationMailWindowMs = 24 * 60 * 60 * 1000;
+
+export function consumeApplicationVerificationMail() {
+  return consumeRecruitingRequest(verificationMailKey, verificationMailDailyLimit, verificationMailWindowMs);
+}
 
 export const { consumeApplicationAttempt, consumeApplicationSubmission, consumeRecruitingRequest } =
   createRecruitingRateLimiter(recordRecruitingRequest);
@@ -26,9 +33,9 @@ async function recordRecruitingRequest(clientKeyHash: string, requestLimit: numb
 
   if (now.getTime() >= nextCleanupAt) {
     nextCleanupAt = now.getTime() + APPLICATION_SUBMISSION_WINDOW_MS * 5;
-    await db.delete(applicationSubmissionLimits).where(lt(
-      applicationSubmissionLimits.windowStartedAt,
-      new Date(now.getTime() - APPLICATION_SUBMISSION_WINDOW_MS * 24),
+    await db.delete(applicationSubmissionLimits).where(and(
+      ne(applicationSubmissionLimits.clientKeyHash, verificationMailKey),
+      lt(applicationSubmissionLimits.windowStartedAt, new Date(now.getTime() - APPLICATION_SUBMISSION_WINDOW_MS * 24)),
     ));
   }
 

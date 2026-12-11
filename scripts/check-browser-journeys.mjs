@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { makePdf } from './fixtures/resume.mjs';
 
-export async function checkBrowserJourneys(browser, admin, origin, jobId) {
+export async function checkBrowserJourneys(browser, admin, origin, jobId, verificationCode) {
   const fixture = randomUUID().slice(0, 8);
   const longName = 'Fictional ' + 'LongName'.repeat(10);
   const longEmail = 'fixture-' + 'manager'.repeat(6) + fixture + '@morrow.test';
@@ -111,8 +111,8 @@ export async function checkBrowserJourneys(browser, admin, origin, jobId) {
     await emailField.fill(email);
     const resume = applicant.getByLabel('Resume', { exact: true });
     await resume.setInputFiles({ name: 'invalid.pdf', mimeType: 'application/pdf', buffer: Buffer.from('Not a PDF') });
-    const submit = applicant.getByRole('button', { name: 'Submit application' });
-    await submit.press('Enter');
+    const sendCode = applicant.getByRole('button', { name: 'Send verification code' });
+    await sendCode.press('Enter');
     await applicant.getByRole('alert').filter({ hasText: /valid PDF or DOCX/ }).waitFor();
     await applicant.waitForFunction(() => document.activeElement?.id === 'resume');
     assert.equal(await resume.getAttribute('aria-invalid'), 'true');
@@ -122,15 +122,20 @@ export async function checkBrowserJourneys(browser, admin, origin, jobId) {
     assert.equal(await emailField.inputValue(), email);
     assert.equal(await applicant.getByLabel('Full name', { exact: true }).inputValue(), 'Fictional Browser Applicant');
     await resume.setInputFiles({ name: 'oversized.pdf', mimeType: 'application/pdf', buffer: Buffer.alloc(5 * 1024 * 1024 + 65 * 1024) });
-    const oversized = applicant.waitForResponse(response => response.url().endsWith('/applications') && response.request().method() === 'POST');
-    await submit.press('Enter');
-    assert.equal((await oversized).status(), 413);
+    const [oversized] = await Promise.all([
+      applicant.waitForResponse(response => response.url().endsWith('/applications') && response.request().method() === 'POST'),
+      sendCode.press('Enter'),
+    ]);
+    assert.equal(oversized.status(), 413);
     await applicant.getByRole('alert').filter({ hasText: 'Resume must be 5 MB or smaller.' }).waitFor();
     await applicant.waitForFunction(() => document.activeElement?.id === 'resume');
     assert.match(await resume.getAttribute('aria-describedby') || '', /\bresume-error\b/);
     assert.equal(await emailField.inputValue(), email);
     await resume.setInputFiles({ name: 'sample.pdf', mimeType: 'application/pdf', buffer: makePdf() });
-    await submit.press('Enter');
+    await sendCode.press('Enter');
+    await applicant.getByRole('status').filter({ hasText: 'Check your email for a verification code.' }).waitFor();
+    await applicant.getByLabel('Verification code', { exact: true }).fill(await verificationCode(email));
+    await applicant.getByRole('button', { name: 'Submit application', exact: true }).press('Enter');
     await applicant.getByRole('heading', { name: 'Application received' }).waitFor();
     await applicant.reload();
     await applicant.getByRole('heading', { name: 'Application received' }).waitFor();

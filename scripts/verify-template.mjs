@@ -22,6 +22,56 @@ const exec = promisify(execFile);
 const JOB = 'b1000000-0000-4000-8000-000000000001';
 const DRAFT = 'b1000000-0000-4000-8000-000000000003';
 const APPLICATION = 'd1000000-0000-4000-8000-000000000001';
+const applicationMailboxPort = Number(fixturePort) + 1;
+const applicationMailboxEndpoint = `http://127.0.0.1:${applicationMailboxPort}`;
+const applicationMailboxServer = `
+  const { createServer } = require('node:http');
+  const { randomUUID } = require('node:crypto');
+  const mailbox = new Map();
+  createServer(async (request, response) => {
+    response.setHeader('Content-Type', 'application/json');
+    const url = new URL(request.url, 'http://127.0.0.1');
+    if (request.method === 'GET' && url.pathname === '/messages') {
+      response.end(JSON.stringify(mailbox.get(url.searchParams.get('recipient')) ?? []));
+      return;
+    }
+    if (request.method !== 'POST' || url.pathname !== '/v2/email/outbound-emails') {
+      response.writeHead(404).end('{}');
+      return;
+    }
+    try {
+      const chunks = [];
+      for await (const chunk of request) chunks.push(chunk);
+      const message = JSON.parse(Buffer.concat(chunks).toString());
+      const [recipient] = message.Destination.ToAddresses;
+      if (!recipient.endsWith('@candidate.test')) throw new Error('Expected a synthetic recipient');
+      const messages = mailbox.get(recipient) ?? [];
+      messages.push(message.Content.Simple.Body.Text.Data);
+      mailbox.set(recipient, messages);
+      response.end(JSON.stringify({ MessageId: randomUUID() }));
+    } catch {
+      response.writeHead(400).end('{}');
+    }
+  }).listen(${applicationMailboxPort}, '127.0.0.1');
+`;
+
+function assertManagedEmailSettings(environment) {
+  const required = ['NEANDER_EMAIL_FROM', 'AWS_REGION', 'AWS_SES_CONFIGURATION_SET'];
+  const missing = required.filter((key) => !environment[key]?.trim());
+  assert.equal(missing.length, 0, `Required managed email settings are missing: ${missing.join(', ')}`);
+}
+
+// Before deploying the verification flow, run this with the target runtime environment:
+//   node scripts/verify-template.mjs --check-managed-email
+// Confirm SES permissions and delivery in staging using the configured sender and
+// configuration set before promoting the deployment to production.
+function checkProductionEmailSettings() {
+  assertManagedEmailSettings(process.env);
+  assert.ok(/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(process.env.NEANDER_EMAIL_FROM), 'Set a valid managed email sender address');
+  assert.ok(!process.env.MORROW_TEST_EMAIL_ENDPOINT, 'Remove the fixture email endpoint from the production environment');
+  console.log('PASS: Required application verification mail settings are present.');
+}
+
 async function run(command, args, options = {}) {
   try { const r = await exec(command, args, { timeout: 240000, maxBuffer: 16 * 1024 * 1024, ...options }); process.stdout.write(r.stdout); process.stderr.write(r.stderr); }
   catch (error) { process.stdout.write(error.stdout || ''); process.stderr.write(error.stderr || ''); throw error; }
@@ -54,13 +104,46 @@ async function main() {
     const port = new URL(url).port || 80;
     const network = process.platform === 'linux' ? ['--network', 'host', '--env', `PORT=${port}`] : ['--publish', `127.0.0.1:${port}:8080`];
     await exec('docker', ['run', '--detach', '--name', containerName, '--mount', `type=bind,src=${file},dst=/run/secrets/neander_environment,readonly`, ...network, image], { timeout: 60000 });
-    names.push(containerName); await ready(url);
+    if (!names.includes(containerName)) names.push(containerName);
+    await ready(url);
   }
   async function json(response, status = 200) { assert.equal(response.status(), status, await response.text()); return response.json(); }
+  const mailEnvironment = {
+    MORROW_TEST_EMAIL_ENDPOINT: applicationMailboxEndpoint,
+    AWS_SES_CONFIGURATION_SET: fixtureConfigurationSet,
+    AWS_REGION: 'us-east-1',
+    NEANDER_EMAIL_FROM: fixtureSender,
+  };
+  async function applicationMessages(recipient, container = name) {
+    const url = new URL('/messages', applicationMailboxEndpoint);
+    url.searchParams.set('recipient', recipient);
+    const { stdout } = await exec('docker', ['exec', container, 'node', '-e',
+      'fetch(process.argv[1]).then(r => { if (!r.ok) throw new Error("Mailbox unavailable"); return r.text(); }).then(console.log)', url.href]);
+    return JSON.parse(stdout);
+  }
+  async function startApplicationMailbox(container = name) {
+    await exec('docker', ['exec', '-d', container, 'node', '-e', applicationMailboxServer]);
+    for (let attempt = 0; attempt < 20; attempt++) {
+      try { await applicationMessages('readiness@candidate.test', container); return; }
+      catch (error) {
+        if (attempt === 19) throw error;
+        await delay(250);
+      }
+    }
+  }
+  async function verificationCode(email, container) {
+    const messages = await applicationMessages(email, container);
+    const code = /Enter this code in your application form: (\d{13}\.[A-Za-z0-9_-]{22})/.exec(messages.at(-1) ?? '')?.[1];
+    assert.ok(code, 'Expected the verification code from the fixture mailbox');
+    return code;
+  }
   try {
     emulator = await startAuthEmulator();
     await db.connect(); connected = true;
-    await start(name, origin.origin, databaseUrl);
+    assertManagedEmailSettings(mailEnvironment);
+    const mailEnvironmentFile = Object.entries(mailEnvironment).map(([key, value]) => `${key}=${value}\n`).join('');
+    await start(name, origin.origin, databaseUrl, mailEnvironmentFile);
+    await startApplicationMailbox();
     const snapshot = (await db.query('SELECT id,title,state FROM job ORDER BY id')).rows;
     assert.equal(snapshot.length, 3);
     const hashes = (await db.query('SELECT id,password FROM account ORDER BY id')).rows;
@@ -159,28 +242,107 @@ async function main() {
       headers: { origin: origin.origin },
       data: { ...job, title: editedTitle, interviewerIds: ['morrow-demo-interviewer'] },
     }));
-    // Real uploads; fresh browser identity for this independent applicant fixture.
-    await json(await anonymous.request.post(`${origin.origin}/api/application-client`, { headers: { origin: origin.origin } }));
-    const uploaded = [];
-    for (const [extension, bytes, mimeType] of [['pdf', makePdf(), 'application/pdf'], ['docx', makeDocx(), 'application/vnd.openxmlformats-officedocument.wordprocessingml.document']]) {
-      const email = `smoke-${randomUUID()}@candidate.test`;
-      const fields = { fullName: 'Fictional Upload Candidate', email, resume: { name: `sample.${extension}`, mimeType, buffer: bytes } };
-      const applied = await json(await anonymous.request.post(`${origin.origin}/api/careers/${JOB}/applications`, { headers: { origin: origin.origin }, multipart: fields }), 201);
-      uploaded.push(applied.applicationId);
-      assert.equal((await anonymous.request.post(`${origin.origin}/api/careers/${JOB}/applications`, { headers: { origin: origin.origin }, multipart: fields })).status(), 409);
-      const saved = await context.request.get(`${origin.origin}/api/applications/${applied.applicationId}/resume`);
+    const headers = { origin: origin.origin };
+    const issueIdentity = async (client) => json(await client.request.post(`${origin.origin}/api/application-client`, { headers }));
+    const postApplication = (client, fields, jobId = JOB) => client.request.post(`${origin.origin}/api/careers/${jobId}/applications`, {
+      headers, multipart: fields,
+    });
+    const uploadFields = (extension, mimeType, buffer) => ({
+      fullName: 'Fictional Upload Candidate', email: `smoke-${randomUUID()}@candidate.test`,
+      resume: { name: `sample.${extension}`, mimeType, buffer },
+    });
+    async function withCode(fields) {
+      return { ...fields, verificationCode: await verificationCode(fields.email) };
+    }
+    async function storageVersions() {
+      return {
+        candidates: (await db.query('SELECT id, xmin::text AS version FROM candidate ORDER BY id')).rows,
+        applications: (await db.query('SELECT id, xmin::text AS version FROM application ORDER BY id')).rows,
+      };
+    }
+    await issueIdentity(anonymous);
+    const pdf = uploadFields('pdf', 'application/pdf', makePdf());
+    const docx = uploadFields('docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', makeDocx());
+    assert.deepEqual(await json(await postApplication(anonymous, pdf), 202), { emailVerificationRequired: true });
+    const first = await json(await postApplication(anonymous, await withCode(pdf)), 201);
+
+    const beforeVerification = await storageVersions();
+    const alreadyApplied = await postApplication(anonymous, pdf);
+    const unseen = await postApplication(anonymous, docx);
+    assert.deepEqual(await json(alreadyApplied, 202), { emailVerificationRequired: true });
+    assert.deepEqual(await json(unseen, 202), await alreadyApplied.json());
+    const comparableHeaders = (response) => Object.fromEntries(Object.entries(response.headers()).filter(([key]) => key !== 'date'));
+    assert.deepEqual(comparableHeaders(unseen), comparableHeaders(alreadyApplied));
+    assert.deepEqual(await storageVersions(), beforeVerification);
+    assert.equal((await postApplication(anonymous, await withCode(pdf))).status(), 409);
+    const second = await json(await postApplication(anonymous, await withCode(docx)), 201);
+    await json(await postApplication(anonymous, docx), 202);
+    assert.equal((await postApplication(anonymous, await withCode(docx))).status(), 409);
+
+    // Two duplicates count toward the browser limit. Its fifth verified request
+    // attaches to the same candidate when applying to another published job.
+    const otherJob = snapshot.find((item) => item.id !== JOB && item.state === 'published');
+    assert.ok(otherJob);
+    await json(await postApplication(anonymous, pdf, otherJob.id), 202);
+    const fifthFields = await withCode(pdf);
+    const fifth = await json(await postApplication(anonymous, fifthFields, otherJob.id), 201);
+    const linked = (await db.query('SELECT candidate_id FROM application WHERE id IN ($1, $2)', [first.applicationId, fifth.applicationId])).rows;
+    assert.equal(linked.length, 2);
+    assert.ok(linked[0].candidate_id);
+    assert.equal(linked[0].candidate_id, linked[1].candidate_id);
+    assert.equal((await postApplication(anonymous, fifthFields, otherJob.id)).status(), 429);
+    const uploaded = [first.applicationId, second.applicationId, fifth.applicationId];
+    for (const [id, bytes] of [[first.applicationId, pdf.resume.buffer], [second.applicationId, docx.resume.buffer]]) {
+      const saved = await context.request.get(`${origin.origin}/api/applications/${id}/resume`);
       assert.equal(saved.status(), 200); assert.deepEqual(await saved.body(), bytes);
     }
-    // The retained cookie limit must still reject the sixth valid submission attempt.
-    const throttled = await anonymous.request.post(`${origin.origin}/api/careers/${JOB}/applications`, {
-      headers: { origin: origin.origin }, multipart: { fullName: 'Throttled Fixture', email: `throttled-${randomUUID()}@candidate.test`, resume: { name: 'sample.pdf', mimeType: 'application/pdf', buffer: makePdf() } },
-    });
-    // Four attempts above (two duplicates count), fifth accepted, sixth must be 429.
-    const fifth = await json(throttled, 201); uploaded.push(fifth.applicationId);
-    assert.equal((await anonymous.request.post(`${origin.origin}/api/careers/${JOB}/applications`, {
-      headers: { origin: origin.origin }, multipart: { fullName: 'Throttled Fixture', email: `blocked-${randomUUID()}@candidate.test`, resume: { name: 'sample.pdf', mimeType: 'application/pdf', buffer: makePdf() } },
-    })).status(), 429);
-    await run('pnpm', ['db:seed']); await exec('docker', ['restart', name], { timeout: 60000 }); await ready(origin.origin);
+
+    const firstSender = await browser.newContext(), secondSender = await browser.newContext();
+    try {
+      await issueIdentity(firstSender);
+      await issueIdentity(secondSender);
+      const recipient = uploadFields('pdf', 'application/pdf', makePdf());
+      for (let attempt = 0; attempt < 5; attempt++) {
+        await json(await postApplication(attempt < 3 ? firstSender : secondSender, recipient), 202);
+      }
+      const limited = await postApplication(secondSender, { ...recipient, email: recipient.email.toUpperCase() }, otherJob.id);
+      assert.equal(limited.status(), 429);
+      assert.ok(Number(limited.headers()['retry-after']) > 0);
+      assert.equal((await applicationMessages(recipient.email)).length, 5);
+      await json(await postApplication(secondSender, uploadFields('pdf', 'application/pdf', makePdf())), 202);
+      await json(await postApplication(secondSender, await withCode(recipient)), 201);
+      const sharedKey = 'verification:deployment';
+      const { rows: [savedBudget] } = await db.query(
+        'SELECT window_started_at, request_count FROM application_submission_limit WHERE client_key_hash=$1', [sharedKey]);
+      assert.ok(savedBudget);
+      await db.query('UPDATE application_submission_limit SET request_count=59 WHERE client_key_hash=$1', [sharedKey]);
+      try {
+        await firstSender.clearCookies();
+        await secondSender.clearCookies();
+        await issueIdentity(firstSender);
+        await issueIdentity(secondSender);
+        const allowed = uploadFields('pdf', 'application/pdf', makePdf());
+        const blocked = uploadFields('pdf', 'application/pdf', makePdf());
+        await json(await postApplication(firstSender, allowed), 202);
+        const response = await postApplication(secondSender, blocked, otherJob.id);
+        assert.match((await json(response, 429)).error, /Verification email is temporarily limited/);
+        assert.equal((await applicationMessages(allowed.email)).length, 1);
+        assert.deepEqual(await applicationMessages(blocked.email), []);
+      } finally {
+        await db.query('UPDATE application_submission_limit SET request_count=$2 WHERE client_key_hash=$1',
+          [sharedKey, savedBudget.request_count]);
+      }
+    } finally {
+      await firstSender.close();
+      await secondSender.close();
+    }
+
+    const restart = async () => {
+      await exec('docker', ['restart', name], { timeout: 60000 });
+      await ready(origin.origin);
+      await startApplicationMailbox();
+    };
+    await run('pnpm', ['db:seed']); await restart();
     assert.equal((await json(await context.request.get(`${origin.origin}/api/jobs`))).jobs.find(item => item.id === JOB).title, editedTitle);
     for (const id of uploaded) assert.equal((await context.request.get(`${origin.origin}/api/applications/${id}`)).status(), 200);
     // Prove authentication throttling still applies to one client. Independent
@@ -193,15 +355,18 @@ async function main() {
       });
       assert.equal(limited.status(), attempt < 3 ? 401 : 429);
     }
-    await checkBrowserJourneys(browser, context, origin.origin, JOB);
+    await checkBrowserJourneys(browser, context, origin.origin, JOB, verificationCode);
     await anonymous.close();
-    const integrationEnv = { ...process.env, PHASE2_ADMIN_EMAIL: 'admin@morrow.test', PHASE2_ADMIN_PASSWORD: password, PHASE3_ADMIN_EMAIL: 'admin@morrow.test', PHASE3_ADMIN_PASSWORD: password };
+    const integrationEnv = {
+      ...process.env,
+      PHASE2_ADMIN_EMAIL: 'admin@morrow.test', PHASE2_ADMIN_PASSWORD: password,
+      PHASE3_ADMIN_EMAIL: 'admin@morrow.test', PHASE3_ADMIN_PASSWORD: password,
+      MORROW_FIXTURE_MAILBOX_CONTAINER: name, MORROW_FIXTURE_MAILBOX_ORIGIN: applicationMailboxEndpoint,
+    };
     await run(process.execPath, ['scripts/check-phase2.mjs', origin.origin], { env: integrationEnv });
     await run(process.execPath, ['scripts/check-phase3.mjs', origin.origin], { env: integrationEnv });
-    const restart = async () => {
-      await exec('docker', ['restart', name], { timeout: 60000 });
-      await ready(origin.origin);
-    };
+    await exec('docker', ['rm', '--force', name], { timeout: 30000 });
+    await start(name, origin.origin, databaseUrl);
     const featureCaptures = capture ? join(capture, 'next-recruiting') : null;
     await checkNextRecruiting(browser, context, origin.origin, password, featureCaptures, db, restart);
     await context.close();
@@ -241,7 +406,8 @@ async function main() {
       await db.query(`CREATE DATABASE "${bootstrapName}"`);
       const env = { ...process.env, ...emulator.environment, DATABASE_URL: bootstrapUrl.href, NEANDER_TEMPLATE_TEST_DATABASE_URL: bootstrapUrl.href };
       await run(process.execPath, ['.neander/migrate.mjs'], { env });
-      await start(`${name}-bootstrap`, bootstrapOrigin.origin, bootstrapUrl.href, `NEANDER_AUTH_FIRST_PUBLISHER_URL=${publisher.containerUrl}\n`);
+      await start(`${name}-bootstrap`, bootstrapOrigin.origin, bootstrapUrl.href, `${mailEnvironmentFile}NEANDER_AUTH_FIRST_PUBLISHER_URL=${publisher.containerUrl}\n`);
+      await startApplicationMailbox(`${name}-bootstrap`);
       const httpEmail = `phase-admin-${randomUUID()}@example.invalid`;
       publisher.setEmail(httpEmail);
       await run(process.execPath, ['scripts/check-phase1.mjs', bootstrapOrigin.origin], { env: { ...env, MORROW_TEST_PUBLISHER_EMAIL: httpEmail } });
@@ -251,7 +417,7 @@ async function main() {
       await checkCompanyFirstUse(browser, bootstrapOrigin.origin, null, async () => {
         await exec('docker', ['restart', `${name}-bootstrap`], { timeout: 60000 });
         await ready(bootstrapOrigin.origin);
-      }, browserEmail);
+      }, browserEmail, (email) => verificationCode(email, `${name}-bootstrap`));
     } finally {
       await publisher.close();
       await exec('docker', ['rm', '--force', `${name}-bootstrap`], { timeout: 30000 }).catch(() => {});
@@ -266,4 +432,5 @@ async function main() {
     await rm(directory, { recursive: true, force: true });
   }
 }
-main().catch(error => { console.error(error); process.exitCode = 1; });
+const verify = process.argv.includes('--check-managed-email') ? checkProductionEmailSettings : main;
+Promise.resolve().then(verify).catch(error => { console.error(error); process.exitCode = 1; });

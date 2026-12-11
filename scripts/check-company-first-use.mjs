@@ -33,7 +33,7 @@ async function signIn(page, email) {
   await page.waitForURL('**/dashboard');
 }
 
-export async function checkCompanyFirstUse(browser, origin, capture, restart, adminEmail) {
+export async function checkCompanyFirstUse(browser, origin, capture, restart, adminEmail, verificationCode) {
   const tag = randomUUID().slice(0, 8);
   const interviewerEmail = `reviewer-${tag}@morrow.test`;
   const unassignedEmail = `unassigned-${tag}@morrow.test`;
@@ -139,16 +139,22 @@ export async function checkCompanyFirstUse(browser, origin, capture, restart, ad
     await publicPage.goto(publicLink);
     await publicPage.getByRole('heading', { name: job, exact: true }).waitFor();
     await publicPage.getByLabel('Full name').fill(applicant);
-    await publicPage.getByLabel('Email address').fill(`applicant-${tag}@candidate.test`);
+    const applicantEmail = `applicant-${tag}@candidate.test`;
+    await publicPage.getByLabel('Email address').fill(applicantEmail);
     const resume = publicPage.getByLabel('Resume', { exact: true });
     await resume.setInputFiles({ name: 'resume.pdf', mimeType: 'application/pdf', buffer: Buffer.from('Invalid PDF') });
-    await activate(publicPage, publicPage.getByRole('button', { name: 'Submit application' }));
+    const sendCode = publicPage.getByRole('button', { name: 'Send verification code' });
+    await activate(publicPage, sendCode);
     await publicPage.locator('#resume-error').waitFor();
     assert.ok(await resume.evaluate((node) => node === document.activeElement));
     assert.match(await resume.getAttribute('aria-describedby'), /resume-error/);
     assert.equal(await publicPage.getByLabel('Full name').inputValue(), applicant);
     await captureScreen(publicPage, '04-candidate-validation-phone');
     await resume.setInputFiles({ name: 'resume.pdf', mimeType: 'application/pdf', buffer: makePdf() });
+    await activate(publicPage, sendCode);
+    const code = publicPage.getByLabel('Verification code');
+    await code.waitFor();
+    await code.fill(await verificationCode(applicantEmail));
     await activate(publicPage, publicPage.getByRole('button', { name: 'Submit application' }));
     await publicPage.getByRole('heading', { name: 'Application received' }).waitFor();
     await captureScreen(publicPage, '05-candidate-receipt-phone');

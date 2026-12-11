@@ -4,34 +4,35 @@ import { MAX_RESUME_BYTES } from "./resume-validation.ts";
 // Allow room for form fields and multipart framing alongside a full-size resume.
 export const MAX_APPLICATION_BYTES = MAX_RESUME_BYTES + 64 * 1024;
 
-export function applicationRateLimitResponse(retryAfterSeconds: number) {
-  return Response.json({ error: "Too many applications from this connection. Please wait before trying again." }, {
+export function applicationRateLimitResponse(retryAfterSeconds: number, error = "Too many applications from this connection. Please wait before trying again.") {
+  return Response.json({ error }, {
     status: 429,
     headers: { "Retry-After": String(retryAfterSeconds) },
   });
 }
 
 type ApplicationContext = { params: Promise<{ id: string }> };
-type ApplicationLimiter = Pick<ReturnType<typeof createRecruitingRateLimiter>, "consumeApplicationAttempt" | "consumeApplicationSubmission">;
+type ApplicationLimiter = Pick<ReturnType<typeof createRecruitingRateLimiter>, "consumeApplicationAttempt">;
 
 export function createApplicationPost<Job, Submission>({
   loadJob,
   getClientSecret,
   limiter,
   validate,
-  save,
+  submit,
 }: {
   loadJob: (request: Request, context: ApplicationContext) => Promise<Job | Response>;
   getClientSecret: () => string;
   limiter: ApplicationLimiter;
   validate: (form: FormData) => Promise<Submission | Response>;
-  save: (job: Job, submission: Submission) => Promise<Response>;
+  submit: (job: Job, submission: Submission, identity: { clientKey: string; secret: string }) => Promise<Response>;
 }) {
   return async (request: Request, context: ApplicationContext) => {
     const job = await loadJob(request, context);
     if (job instanceof Response) return job;
 
-    const clientKey = applicationSubmissionClientKey(request.headers, getClientSecret());
+    const secret = getClientSecret();
+    const clientKey = applicationSubmissionClientKey(request.headers, secret);
     if (!clientKey) return Response.json({ error: "Please refresh the application form and try again." }, { status: 403 });
 
     const form = await readApplicationForm(request, () => limiter.consumeApplicationAttempt(clientKey));
@@ -39,9 +40,7 @@ export function createApplicationPost<Job, Submission>({
     const submission = await validate(form);
     if (submission instanceof Response) return submission;
 
-    const limit = await limiter.consumeApplicationSubmission(clientKey);
-    if (!limit.accepted) return applicationRateLimitResponse(limit.retryAfterSeconds);
-    return save(job, submission);
+    return submit(job, submission, { clientKey, secret });
   };
 }
 

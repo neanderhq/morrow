@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { Client } from 'pg';
 import { makePdf } from './fixtures/resume.mjs';
+import { verifiedApplication } from './fixtures/verified-application.mjs';
 
 const origin = process.argv[2];
 const connectionString = process.env.DATABASE_URL;
@@ -28,28 +29,22 @@ const accounts = [
 ];
 const testEmails = accounts.map((account) => account.email);
 const jobTitles = [`${prefix} Platform Engineer`, `${prefix} Product Designer`];
-const candidateEmails = [`${prefix}-candidate@example.invalid`, `${prefix}-returning@example.invalid`];
+const candidateEmails = [`${prefix}-candidate@candidate.test`, `${prefix}-returning@candidate.test`];
 const jobIds = [];
 const applicationIds = [];
 let adminUserId;
 let connected = false;
 
-async function call(path, { method = 'GET', body, cookie, formData, redirect = 'follow', clientIp } = {}) {
+async function call(path, { method = 'GET', body, cookie, redirect = 'follow', clientIp } = {}) {
   const headers = { origin };
   if (clientIp) headers['x-forwarded-for'] = clientIp;
   if (cookie) headers.cookie = cookie;
   if (body) headers['content-type'] = 'application/json';
-  if (formData) {
-    const identity = await fetch(new URL('/api/application-client', origin), { method: 'POST', headers: { origin } });
-    assert.equal(identity.status, 200);
-    headers.cookie = identity.headers.getSetCookie().map(value => value.split(';', 1)[0]).join('; ');
-  }
   const response = await fetch(new URL(path, origin), {
     method,
     redirect,
     headers,
     ...(body ? { body: JSON.stringify(body) } : {}),
-    ...(formData ? { body: formData } : {}),
   });
   const json = await response.json().catch(() => ({}));
   return { response, json };
@@ -91,7 +86,7 @@ async function changeStatus(cookie, jobId, action) {
 }
 
 async function apply(jobId, email, fileBytes) {
-  return call(`/api/careers/${jobId}/applications`, { method: 'POST', formData: applicationForm(email, fileBytes) });
+  return verifiedApplication(origin, `/api/careers/${jobId}/applications`, applicationForm(email, fileBytes));
 }
 
 try {

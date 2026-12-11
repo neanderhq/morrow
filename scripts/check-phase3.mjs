@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { Client } from 'pg';
 import { makePdf } from './fixtures/resume.mjs';
+import { verifiedApplication } from './fixtures/verified-application.mjs';
 
 const origin = process.argv[2];
 const connectionString = process.env.DATABASE_URL;
@@ -27,25 +28,20 @@ const accounts = [
   { role: 'interviewer', name: `${prefix} Interviewer`, email: `${prefix}-interviewer@example.invalid` },
 ];
 const testEmails = accounts.map(({ email }) => email);
-const candidateEmail = `${prefix}-candidate@example.invalid`;
-const privateCandidateEmail = `${prefix}-private@example.invalid`;
+const candidateEmail = `${prefix}-candidate@candidate.test`;
+const privateCandidateEmail = `${prefix}-private@candidate.test`;
 const jobIds = [];
 const applicationIds = [];
 const noteIds = [];
 let connected = false;
 
-async function call(path, { method = 'GET', body, cookie, formData, clientIp } = {}) {
+async function call(path, { method = 'GET', body, cookie, clientIp } = {}) {
   const headers = { origin };
   if (clientIp) headers['x-forwarded-for'] = clientIp;
   if (cookie) headers.cookie = cookie;
   if (body) headers['content-type'] = 'application/json';
-  if (formData) {
-    const identity = await fetch(new URL('/api/application-client', origin), { method: 'POST', headers: { origin } });
-    assert.equal(identity.status, 200);
-    headers.cookie = identity.headers.getSetCookie().map(value => value.split(';', 1)[0]).join('; ');
-  }
   const response = await fetch(new URL(path, origin), {
-    method, headers, ...(body ? { body: JSON.stringify(body) } : {}), ...(formData ? { body: formData } : {}),
+    method, headers, ...(body ? { body: JSON.stringify(body) } : {}),
   });
   const json = await response.json().catch(() => ({}));
   return { response, json };
@@ -78,7 +74,7 @@ async function apply(jobId, email, name) {
   form.set('fullName', name);
   form.set('email', email);
   form.set('resume', new Blob([makePdf()], { type: 'application/pdf' }), 'resume.pdf');
-  return call(`/api/careers/${jobId}/applications`, { method: 'POST', formData: form });
+  return verifiedApplication(origin, `/api/careers/${jobId}/applications`, form);
 }
 
 async function addNote(cookie, applicationId, body) {

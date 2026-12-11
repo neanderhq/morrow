@@ -92,7 +92,27 @@ try {
   form.set('fullName', 'Fictional Morrow reviewer');
   form.set('email', inbox);
   form.set('resume', new Blob([makePdf()], { type: 'application/pdf' }), 'fictional-resume.pdf');
-  const posted = await app(`/api/careers/${opening.id}/applications`, 201, {
+  const challengeSubject = 'Verify your application email';
+  const oldMessages = new Set((await mailbox('/messages'))['hydra:member'].map(message => message.id));
+  const applicationPath = `/api/careers/${opening.id}/applications`;
+  await app(applicationPath, 202, { method: 'POST', cookie: applicant, body: form });
+  let verificationCode;
+  const verificationDeadline = Date.now() + 150_000;
+  while (!verificationCode && Date.now() < verificationDeadline) {
+    const listed = (await mailbox('/messages'))['hydra:member'].find(message =>
+      message.subject === challengeSubject && !oldMessages.has(message.id));
+    if (listed) {
+      const message = await mailbox(`/messages/${encodeURIComponent(listed.id)}`);
+      assert.ok(message.to.some(item => item.address === inbox));
+      verificationCode = /Enter this code in your application form: (\d{13}\.[A-Za-z0-9_-]{22})/.exec(message.text ?? '')?.[1];
+      assert.ok(verificationCode, 'The verification email contains the application code');
+    } else {
+      await pause(3_000);
+    }
+  }
+  assert.ok(verificationCode, 'Morrow delivers the application verification email');
+  form.set('verificationCode', verificationCode);
+  const posted = await app(applicationPath, 201, {
     method: 'POST', cookie: applicant, body: form,
   });
   ({ applicationId } = await posted.json());
