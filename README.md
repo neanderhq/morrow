@@ -26,12 +26,10 @@ before deploying for real applicants.
 
 ## Start recruiting
 
-Open the app in Neander Preview. Ask the deployment operator for a workspace
-setup code, then set up your company and sign in as its first Admin. After
-migrating the deployment database, the operator can issue a one-time code with
-`node scripts/verify-template.mjs --issue-setup-code` from a private terminal
-with `DATABASE_URL` set to that deployment. The code expires in ten minutes.
-Create and publish a job, then use **Copy application link** in
+Publish the app in Neander and open the published URL. Enter the same email
+address you used to publish it and open the sign-in link from your inbox. Name
+the workspace and choose a password, then sign in as its first Admin. Create
+and publish a job, then use **Copy application link** in
 Jobs. Applicants can follow the public link without a staff account. Invite staff
 from **Staff** and share each link directly with its recipient. Assign an
 Interviewer to the job and then assign the scorecard from the application. A

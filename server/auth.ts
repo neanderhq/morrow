@@ -11,7 +11,7 @@ type StaffIdentity = { id: string; email: string; name: string };
 const sessionLifetime = 7 * 24 * 60 * 60;
 const sessionCookieName = "morrow_session";
 
-function authConfiguration() {
+export function authConfiguration() {
   const projectId = process.env.NEANDER_AUTH_PROJECT_ID;
   const tenantId = process.env.NEANDER_AUTH_TENANT_ID;
   const apiKey = process.env.NEANDER_AUTH_API_KEY;
@@ -46,15 +46,19 @@ async function managedUser(uid: string) {
   }
 }
 
-async function verifyPassword(identity: StaffIdentity, password: string) {
+export function identityRequest(action: string, body: Record<string, unknown>) {
   const { apiKey, tenantId, emulator } = authConfiguration();
   const host = "identitytoolkit.googleapis.com";
   const root = emulator ? `http://${emulator}/${host}` : `https://${host}`;
-  const response = await fetch(`${root}/v1/accounts:signInWithPassword?key=${encodeURIComponent(apiKey)}`, {
+  return fetch(`${root}/v1/accounts:${action}?key=${encodeURIComponent(apiKey)}`, {
     method: "POST", headers: { "content-type": "application/json" },
-    body: JSON.stringify({ email: identity.email, password, tenantId, returnSecureToken: true }),
+    body: JSON.stringify({ ...body, tenantId }), redirect: "error", cache: "no-store",
     signal: AbortSignal.timeout(8000),
   });
+}
+
+async function verifyPassword(identity: StaffIdentity, password: string) {
+  const response = await identityRequest("signInWithPassword", { email: identity.email, password, returnSecureToken: true });
   const body = await response.json();
   if (!response.ok) {
     const code = body.error?.message;

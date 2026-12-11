@@ -4,6 +4,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { makePdf } from './fixtures/resume.mjs';
 import { json } from './check-next-recruiting.mjs';
+import { readPublisherLink } from './fixtures/publisher.mjs';
 
 const password = 'Fictional-Morrow-Setup-2026!';
 const applicant = 'Rory Marsh';
@@ -32,9 +33,8 @@ async function signIn(page, email) {
   await page.waitForURL('**/dashboard');
 }
 
-export async function checkCompanyFirstUse(browser, origin, capture, restart, setupCode, verificationCode) {
+export async function checkCompanyFirstUse(browser, origin, capture, restart, adminEmail, verificationCode) {
   const tag = randomUUID().slice(0, 8);
-  const adminEmail = `company-${tag}@morrow.test`;
   const interviewerEmail = `reviewer-${tag}@morrow.test`;
   const unassignedEmail = `unassigned-${tag}@morrow.test`;
   const notes = [];
@@ -72,6 +72,15 @@ export async function checkCompanyFirstUse(browser, origin, capture, restart, se
     await page.goto(origin);
     await page.getByRole('heading', { name: 'Set up your workspace' }).waitFor();
     assert.equal(page.url(), origin + '/setup');
+    await page.getByLabel('Work email').fill(adminEmail);
+    await activate(page, page.getByRole('button', { name: 'Send sign-in link' }));
+    await page.getByRole('status').getByText(/receive a sign-in link/).waitFor();
+    assert.ok(await page.getByRole('status').evaluate((node) => node === document.activeElement));
+    const link = await readPublisherLink(adminEmail);
+    assert.ok(link?.oobCode);
+    const claim = new URL('/setup', origin);
+    claim.searchParams.set('oobCode', link.oobCode);
+    await page.goto(claim.href);
     const company = page.getByLabel('Company or workspace name');
     await tabTo(page, company);
     assert.ok(await company.evaluate((node) => getComputedStyle(node).boxShadow !== 'none'));
@@ -81,21 +90,25 @@ export async function checkCompanyFirstUse(browser, origin, capture, restart, se
     await page.getByLabel('Your name').fill('Lena Sol');
     await page.getByLabel('Work email').fill(adminEmail);
     await page.getByLabel('Password', { exact: true }).fill(password);
-    await page.getByLabel('Workspace setup code').fill(setupCode);
     await company.fill('   ');
     await activate(page, page.getByRole('button', { name: 'Create workspace' }));
-    await page.getByRole('alert').getByText(/enter a workspace name/i).waitFor();
+    const rejection = page.getByRole('alert').filter({ hasText: /enter a workspace name/i });
+    await rejection.waitFor();
+    assert.ok(await rejection.evaluate((node) => node === document.activeElement));
     assert.equal(await page.getByLabel('Your name').inputValue(), 'Lena Sol');
     assert.equal(await page.getByLabel('Work email').inputValue(), adminEmail);
     await company.fill('Juniper Instruments');
     await activate(page, page.getByRole('button', { name: 'Create workspace' }));
     await page.waitForURL('**/login');
+    await page.getByRole('status').getByText(/workspace created/i).waitFor();
+    assert.ok(await page.getByLabel('Email address').evaluate((node) => node === document.activeElement));
     await signIn(page, adminEmail);
     await page.getByRole('heading', { name: 'Good to see you, Lena' }).waitFor();
     await captureScreen(page, '02-admin-first-actions-phone');
     assert.equal((await post(candidate, '/api/setup', {
       workspaceName: 'Another company', name: 'Other Staff', email: 'other@morrow.test', password,
-    })).status(), 400);
+      code: link.oobCode,
+    })).status(), 409);
 
     await activate(page, page.getByRole('link', { name: /create your first job/i }));
     await activate(page, page.getByRole('button', { name: 'Create job', exact: true }));

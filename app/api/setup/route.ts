@@ -1,9 +1,9 @@
-import { and, eq, gt, lte, sql } from "drizzle-orm";
-import { enrollPassword, enrollmentId } from "../../../server/auth";
+import { eq, sql } from "drizzle-orm";
 import { getDb } from "../../../server/db";
 import { sameOrigin } from "../../../server/http";
-import { hashActionToken, validEmail, validPassword } from "../../../server/security";
-import { memberships, user, verification, workspaces } from "../../../server/schema";
+import { enrollPublisher, PublisherSetupError, sendPublisherLink } from "../../../server/publisher";
+import { validEmail, validPassword } from "../../../server/security";
+import { memberships, user, workspaces } from "../../../server/schema";
 
 export async function GET() {
   const [workspace] = await getDb().select({ id: workspaces.id }).from(workspaces).limit(1);
@@ -11,48 +11,46 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
-  if (!sameOrigin(request)) return Response.json({ error: "Request origin was not accepted." }, { status: 403 });
-  const body = await request.json().catch(() => null) as { workspaceName?: string; name?: string; email?: string; password?: string; setupCode?: string } | null;
-  const workspaceName = typeof body?.workspaceName === "string" ? body.workspaceName.trim() : "";
-  const name = typeof body?.name === "string" ? body.name.trim() : "";
-  const email = typeof body?.email === "string" ? body.email.trim().toLowerCase() : "";
-  const password = typeof body?.password === "string" ? body.password : "";
-  const setupCode = typeof body?.setupCode === "string" ? body.setupCode : "";
-  if (!workspaceName || workspaceName.length > 120 || !name || name.length > 120 || !email || !validEmail(email)) {
-    return Response.json({ error: "Enter a workspace name, your name, and a valid email address." }, { status: 400 });
-  }
-  if (!validPassword(password)) return Response.json({ error: "Password must be at least 12 characters." }, { status: 400 });
+  const origin = request.headers.get("origin");
+  if (!origin || !sameOrigin(request)) return Response.json({ error: "Request origin was not accepted." }, { status: 403 });
+  const body = await request.json().catch(() => null);
+  const value = (key: string) => typeof body?.[key] === "string" ? String(body[key]) : "";
+  const email = value("email").trim().toLowerCase();
+  if (!validEmail(email)) return Response.json({ error: "Enter a valid email address." }, { status: 400 });
 
   try {
-    const initialized = await getDb().transaction(async (tx) => {
+    if (value("action") === "send-link") {
+      const [existing] = await getDb().select({ id: workspaces.id }).from(workspaces).limit(1);
+      if (existing) throw completed();
+      await sendPublisherLink(email, origin);
+      return Response.json({ success: true });
+    }
+
+    const workspaceName = value("workspaceName").trim();
+    const name = value("name").trim();
+    const password = value("password");
+    const code = value("code");
+    if (!workspaceName || workspaceName.length > 120 || !name || name.length > 120) {
+      return Response.json({ error: "Enter a workspace name and your name." }, { status: 400 });
+    }
+    if (!validPassword(password)) return Response.json({ error: "Use a password of 12 to 128 characters." }, { status: 400 });
+    if (!code || code.length > 2048) throw new PublisherSetupError(401, "Open the sign-in link sent to your email.");
+    await getDb().transaction(async (tx) => {
       await tx.execute(sql`select pg_advisory_xact_lock(hashtext('recruiting_workspace_bootstrap'))`);
       const [existing] = await tx.select({ id: workspaces.id }).from(workspaces).where(eq(workspaces.singletonKey, "primary")).limit(1);
-      if (existing) throw new Error("Workspace setup has already been completed. Sign in instead.");
-      if (!/^[A-Za-z0-9_-]{43}$/.test(setupCode)) return false;
-      // Operators can issue a code with node scripts/verify-template.mjs --issue-setup-code.
-      const now = new Date();
-      const [authorization] = await tx.delete(verification).where(and(
-        eq(verification.id, hashActionToken(setupCode)),
-        eq(verification.identifier, "morrow:workspace-setup"),
-        eq(verification.value, "primary"),
-        lte(verification.createdAt, now),
-        gt(verification.expiresAt, now),
-        sql`${verification.expiresAt} <= ${verification.createdAt} + interval '15 minutes'`,
-      )).returning({ id: verification.id });
-      if (!authorization) return false;
-      const identity = { id: enrollmentId("bootstrap", email), email, name };
-      await enrollPassword(identity, password);
-      await tx.insert(user).values(identity);
+      if (existing) throw completed();
+      const id = await enrollPublisher(email, password, code);
+      await tx.insert(user).values({ id, email, name, emailVerified: true });
       const [workspace] = await tx.insert(workspaces).values({ name: workspaceName }).returning({ id: workspaces.id });
-      await tx.insert(memberships).values({ workspaceId: workspace.id, userId: identity.id, role: "admin" });
-      return true;
+      await tx.insert(memberships).values({ workspaceId: workspace.id, userId: id, role: "admin" });
     });
-    if (!initialized) return Response.json({ error: "Enter a valid workspace setup code from your deployment administrator." }, { status: 403 });
     return Response.json({ success: true, message: "Workspace created. Sign in with your new Admin account." }, { status: 201 });
   } catch (error) {
-    const message = error instanceof Error && error.message.includes("already been completed")
-      ? error.message
-      : "We could not create the account. Check that this email is not already registered and try again.";
-    return Response.json({ error: message }, { status: 400 });
+    if (error instanceof PublisherSetupError) return Response.json({ error: error.message }, { status: error.status });
+    return Response.json({ error: "Could not finish setting up Morrow. Request a new sign-in link to try again." }, { status: 503 });
   }
+}
+
+function completed() {
+  return new PublisherSetupError(409, "Workspace setup has already been completed. Sign in instead.");
 }

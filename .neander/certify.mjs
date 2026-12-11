@@ -4,12 +4,12 @@ import { writeFile } from 'node:fs/promises';
 import { setTimeout as pause } from 'node:timers/promises';
 
 const origin = new URL(process.env.NEANDER_CERTIFICATION_ORIGIN);
-const password = process.env.NEANDER_CERTIFICATION_DEMO_PASSWORD;
 const inbox = process.env.NEANDER_CERTIFICATION_INBOX;
 const mailToken = process.env.NEANDER_CERTIFICATION_MAIL_TOKEN;
 assert.equal(origin.href, `${origin.origin}/`);
 assert.equal(origin.protocol, 'https:');
-assert.ok(password && inbox && mailToken, 'Require the disposable staff credential and inbox');
+assert.ok(inbox && mailToken, 'Require the verified disposable publisher’s inbox');
+const password = `Morrow-${randomUUID()}`;
 
 const cookies = response => response.headers.getSetCookie().map(value => value.split(';', 1)[0]).join('; ');
 async function app(path, expected = 200, { method = 'GET', body, cookie } = {}) {
@@ -32,12 +32,41 @@ async function mailbox(path) {
   return response.json();
 }
 
+async function setupLink(seen) {
+  const deadline = Date.now() + 150_000;
+  while (Date.now() < deadline) {
+    for (const listed of (await mailbox('/messages'))['hydra:member']) {
+      if (seen.has(listed.id)) continue;
+      seen.add(listed.id);
+      const message = await mailbox(`/messages/${encodeURIComponent(listed.id)}`);
+      if (!message.to.some(item => item.address === inbox)) continue;
+      for (const raw of message.text?.match(/https:\/\/[^\s<>]+/g) || []) {
+        const url = URL.parse(raw);
+        const link = url && URL.parse(url.searchParams.get('link') ?? raw);
+        const next = link && URL.parse(link.searchParams.get('continueUrl') ?? '');
+        if (next?.origin !== origin.origin || next.pathname !== '/setup') continue;
+        const code = link.searchParams.get('oobCode');
+        if (code) return code;
+      }
+    }
+    await pause(3_000);
+  }
+  throw new Error('The verified publisher did not receive a sign-in link for this deployment');
+}
+
 const ready = await app('/ready');
 assert.equal(await ready.text(), '');
 assert.equal(ready.headers.has('set-cookie'), false);
 await app('/api/jobs', 401);
+assert.equal((await (await app('/api/setup')).json()).setupRequired, true);
+const seen = new Set((await mailbox('/messages'))['hydra:member'].map(message => message.id));
+await app('/api/setup', 200, { method: 'POST', body: { action: 'send-link', email: inbox } });
+await app('/api/setup', 201, { method: 'POST', body: {
+  workspaceName: 'Fictional Morrow recruiting', name: 'Fictional staging recruiter',
+  email: inbox, password, code: await setupLink(seen),
+} });
 const session = cookies(await app('/api/auth/sign-in/email', 200, {
-  method: 'POST', body: { email: 'admin@morrow.test', password },
+  method: 'POST', body: { email: inbox, password },
 }));
 assert.ok(session, 'Managed staff sign-in establishes a session');
 const currentUser = await (await app('/api/me', 200, { cookie: session })).json();
@@ -47,9 +76,16 @@ assert.ok(currentUser.id);
 let applicationId;
 let messageId;
 try {
+  const { job: opening } = await (await app('/api/jobs', 201, {
+    method: 'POST', cookie: session, body: {
+      title: 'Fictional Morrow engineer', location: 'Remote', employmentType: 'full_time',
+      remote: true, description: 'A fictional job to verify new-workspace publishing and application review.',
+    },
+  })).json();
+  assert.ok(opening.id);
+  await app(`/api/jobs/${opening.id}/status`, 200, { method: 'POST', cookie: session, body: { action: 'publish' } });
   const { jobs } = await (await app('/api/jobs', 200, { cookie: session })).json();
-  const opening = jobs.find(job => job.state === 'published');
-  assert.ok(opening, 'The fictional seed includes an open job');
+  assert.ok(jobs.some(job => job.id === opening.id && job.state === 'published'));
   const applicant = cookies(await app('/api/application-client', 200, { method: 'POST' }));
   assert.ok(applicant);
   const form = new FormData();

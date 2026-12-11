@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { Client } from 'pg';
+import { readPublisherLink } from './fixtures/publisher.mjs';
 
 const origin = process.argv[2];
 const connectionString = process.env.DATABASE_URL;
@@ -18,10 +19,12 @@ const existing = await database.query('SELECT id FROM workspace LIMIT 1');
 assert.equal(existing.rowCount, 0, 'Use a clean local database; the test creates and removes the first workspace');
 
 const suffix = randomUUID();
+const publisherEmail = process.env.MORROW_TEST_PUBLISHER_EMAIL;
+assert.ok(publisherEmail, 'Use the disposable publisher fixture for first workspace setup');
 const password = 'PhaseOne-Test-Password!';
 const newPassword = 'PhaseOne-New-Password!';
 const accounts = [
-  { role: 'admin', name: 'Phase One Admin', email: `phase-admin-${suffix}@example.invalid` },
+  { role: 'admin', name: 'Phase One Admin', email: publisherEmail },
   { role: 'recruiter', name: 'Phase One Recruiter', email: `phase-recruiter-${suffix}@example.invalid` },
   { role: 'hiring_manager', name: 'Phase One Hiring Manager', email: `phase-manager-${suffix}@example.invalid` },
   { role: 'interviewer', name: 'Phase One Interviewer', email: `phase-interviewer-${suffix}@example.invalid` },
@@ -56,11 +59,25 @@ try {
   assert.equal(health.response.status, 200);
   assert.equal((await call('/api/staff')).response.status, 401);
 
-  const setup = await call('/api/setup', {
+  const unrelated = 'another-publisher-' + suffix + '@example.invalid';
+  assert.equal((await call('/api/setup', {
+    method: 'POST', body: { action: 'send-link', email: unrelated },
+  })).response.status, 200);
+  assert.equal(await readPublisherLink(unrelated), undefined);
+  assert.equal((await call('/api/setup', {
+    method: 'POST', body: { action: 'send-link', email: publisherEmail },
+  })).response.status, 200);
+  const link = await readPublisherLink(publisherEmail);
+  assert.ok(link?.oobCode);
+  const details = { workspaceName: 'Phase One Test Workspace', name: accounts[0].name, email: accounts[0].email, password };
+  const setup = (overrides) => call('/api/setup', {
     method: 'POST',
-    body: { workspaceName: 'Phase One Test Workspace', name: accounts[0].name, email: accounts[0].email, password },
+    body: { ...details, code: link.oobCode, ...overrides },
   });
-  assert.equal(setup.response.status, 201, JSON.stringify(setup.json));
+  assert.equal((await setup({ email: unrelated })).response.status, 403);
+  assert.equal((await setup({ code: 'expired-or-invalid' })).response.status, 401);
+  const attempts = await Promise.all([setup(), setup()]);
+  assert.deepEqual(attempts.map((attempt) => attempt.response.status).sort(), [201, 409]);
   const admin = await signIn(accounts[0], password);
   assert.equal(admin.response.status, 200, JSON.stringify(admin.json));
   assert.ok(admin.cookie, 'Admin login should create a server session cookie');
