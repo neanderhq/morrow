@@ -115,8 +115,8 @@ export function ApplicationPipeline({
 
   return <div className="grid min-w-0 gap-5 lg:grid-cols-2">
     <Card className="py-0">
-      <CardContent className="grid gap-5 p-5">
-        <div><h2 className="text-sm font-semibold">Pipeline</h2><p className="mt-1 text-sm text-muted-foreground">Each application keeps its own stage history.</p></div>
+      <CardContent className="grid gap-5 p-6">
+        <div><h2 className="text-base font-semibold">Pipeline</h2><p className="mt-1 text-sm text-muted-foreground">Each application keeps its own stage history.</p></div>
         <div className="grid gap-2">
           <Label htmlFor="application-stage">Current stage</Label>
           <Select value={stage} onValueChange={(value) => void updateStage(value)} disabled={!canChangeStage || saving}>
@@ -132,8 +132,8 @@ export function ApplicationPipeline({
       </CardContent>
     </Card>
     <Card className="py-0">
-      <CardContent className="grid gap-5 p-5">
-        <div><h2 className="text-sm font-semibold">Team notes</h2><p className="mt-1 text-sm text-muted-foreground">Notes are visible to staff who can access this application.</p></div>
+      <CardContent className="grid gap-5 p-6">
+        <div><h2 className="text-base font-semibold">Team notes</h2><p className="mt-1 text-sm text-muted-foreground">Notes are visible to staff who can access this application.</p></div>
         <form onSubmit={(event) => void addNote(event)} className="grid gap-3">
           <Label htmlFor="application-note">Add a note</Label>
           <Textarea id="application-note" value={noteBody} onChange={(event) => setNoteBody(event.target.value)} rows={3} maxLength={5000} placeholder="Add context for your team…" required />

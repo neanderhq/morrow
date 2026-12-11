@@ -68,9 +68,9 @@ export function ApplicationRejectionEmail({ id }: { id: string }) {
   }
 
   const currentMessage = data?.messages.some((entry) => entry.stageEventId === data.stageEventId);
-  return <Card className="py-0" id="rejection-email"><CardContent className="grid min-w-0 gap-5 p-5">
+  return <Card className="py-0" id="rejection-email"><CardContent className="grid min-w-0 gap-5 p-6">
     <div className="flex flex-wrap items-start justify-between gap-3">
-      <div><h2 className="text-sm font-semibold" ref={title} tabIndex={-1}>Rejection email</h2><p className="text-sm text-muted-foreground">Use the pipeline to reject without email.</p></div>
+      <div><h2 className="text-base font-semibold" ref={title} tabIndex={-1}>Rejection email</h2><p className="text-sm text-muted-foreground">Use the pipeline to reject without email.</p></div>
       {data?.configured && data.recipient && !currentMessage && !editing &&
         <Button ref={open} onClick={start} disabled={busy}>Prepare rejection email</Button>}
     </div>

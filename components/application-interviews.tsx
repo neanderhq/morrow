@@ -74,9 +74,9 @@ export function ApplicationInterviews({ id }: { id: string }) {
     setCopyNotice(copied ? "Interview details copied. Share them with the candidate." : "Select and copy the interview details below.");
   }
 
-  return <Card className="py-0" id="manual-interviews"><CardContent className="grid min-w-0 gap-5 p-5">
+  return <Card className="py-0" id="manual-interviews"><CardContent className="grid min-w-0 gap-5 p-6">
     <div className="flex flex-wrap items-start justify-between gap-3">
-      <div><h2 className="text-sm font-semibold">Interviews</h2><p className="text-sm text-muted-foreground">Record an agreed time and share the details manually.</p></div>
+      <div><h2 className="text-base font-semibold">Interviews</h2><p className="text-sm text-muted-foreground">Record an agreed time and share the details manually.</p></div>
       {data?.canManage && <Button type="button" disabled={data.closed || busy || editorOpen} onClick={(event) => openEditor(event, null)}>Schedule interview</Button>}
     </div>
     {data?.closed && <p className="text-sm text-muted-foreground">Reopen the job to schedule or reschedule.</p>}
