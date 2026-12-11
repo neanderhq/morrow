@@ -5,5 +5,5 @@ export default async function ApplicationsPage({ searchParams }: { searchParams:
   const member = await getMember();
   if (!member) return null;
   const { job, stage, search } = await searchParams;
-  return <div className="grid min-w-0 gap-6"><header><h1 className="text-xl">Applications</h1><p className="mt-2 text-muted-foreground">Search and filter applications for jobs you manage or are assigned to.</p></header><ApplicationsList jobId={job} stage={stage} search={search} /></div>;
+  return <div className="grid min-w-0 gap-6"><header><h1 className="text-2xl">Applications</h1><p className="mt-2 text-muted-foreground">Search and filter applications for jobs you manage or are assigned to.</p></header><ApplicationsList jobId={job} stage={stage} search={search} /></div>;
 }

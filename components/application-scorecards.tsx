@@ -92,8 +92,8 @@ export function ApplicationScorecards({ id }: { id: string }) {
     event.preventDefault();
     if (await request({ action: "assign", interviewerIds: selected }, "Scorecards assigned.")) setSelected([]);
   }
-  return <Card className="py-0" id="interview-feedback"><CardContent className="grid min-w-0 gap-5 p-5">
-    <h2 className="text-sm font-semibold">Interview feedback</h2>
+  return <Card className="py-0" id="interview-feedback"><CardContent className="grid min-w-0 gap-5 p-6">
+    <h2 className="text-base font-semibold">Interview feedback</h2>
     {data?.closed && <p className="text-sm text-muted-foreground">Feedback writes are paused while this job is closed.</p>}
     {data?.canManage && <div className="grid min-w-0 gap-5 lg:grid-cols-2">
       <form className="grid min-w-0 gap-3" aria-describedby="scorecards-error" onSubmit={(event) => {

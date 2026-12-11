@@ -66,9 +66,8 @@
     -webkit-font-smoothing: antialiased;
   }
   h1, h2, h3, h4 { font-family: var(--font-heading-family); font-weight: 600; letter-spacing: -0.025em; }
-  h1 { font-size: clamp(1.875rem, 4vw, 2.5rem); line-height: 1.15; }
-  h2 { font-size: 1.5rem; line-height: 1.25; }
-  h3 { font-size: 1.125rem; line-height: 1.4; }
+  h1 { font-size: 1.5rem; line-height: 2rem; }
+  h2, h3 { font-size: 1rem; line-height: 1.5rem; letter-spacing: normal; }
   button:not(:disabled), [role="button"]:not([aria-disabled="true"]) { cursor: pointer; }
   @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
@@ -78,33 +77,33 @@
 :root {
   --brand-accent: #2563eb;
   --background: #ffffff;
-  --foreground: #18181b;
+  --foreground: #171717;
   --card: #ffffff;
-  --card-foreground: #18181b;
+  --card-foreground: #171717;
   --popover: #ffffff;
-  --popover-foreground: #18181b;
-  --primary: #2563eb;
+  --popover-foreground: #171717;
+  --primary: #171717;
   --primary-foreground: #ffffff;
-  --primary-hover: #2159d4;
-  --primary-active: #1e51c1;
-  --secondary: #f4f4f5;
-  --secondary-foreground: #18181b;
-  --muted: #f4f4f5;
-  --muted-foreground: #52525b;
-  --accent: #f4f4f5;
-  --accent-foreground: #18181b;
-  --border: #e4e4e7;
-  --input: #71717a;
-  --ring: #2563eb;
+  --primary-hover: #2e2e2e;
+  --primary-active: #404040;
+  --secondary: #f5f5f5;
+  --secondary-foreground: #171717;
+  --muted: #f5f5f5;
+  --muted-foreground: #737373;
+  --accent: #f5f5f5;
+  --accent-foreground: #171717;
+  --border: #e5e5e5;
+  --input: #e5e5e5;
+  --ring: #a3a3a3;
   --sidebar: #fafafa;
-  --sidebar-foreground: #18181b;
-  --sidebar-primary: #2563eb;
+  --sidebar-foreground: #171717;
+  --sidebar-primary: #171717;
   --sidebar-primary-foreground: #ffffff;
-  --sidebar-accent: #f4f4f5;
-  --sidebar-accent-foreground: #18181b;
-  --sidebar-border: #e4e4e7;
-  --sidebar-ring: #2563eb;
-  --destructive: #d52525;
+  --sidebar-accent: #f5f5f5;
+  --sidebar-accent-foreground: #171717;
+  --sidebar-border: #e5e5e5;
+  --sidebar-ring: #a3a3a3;
+  --destructive: #dc2626;
   --destructive-foreground: #ffffff;
   --success: #157f3c;
   --success-foreground: #ffffff;
@@ -117,40 +116,40 @@
   --chart-5: #369b4f;
   --font-body: "Inter", ui-sans-serif, system-ui, sans-serif;
   --font-heading-family: "Inter", ui-sans-serif, system-ui, sans-serif;
-  --radius: 0.5rem;
+  --radius: 0.625rem;
   --body-size: 0.875rem;
-  --body-leading: 1.5;
+  --body-leading: 1.25rem;
   --content-gap: 1rem;
 }
 .dark {
   --brand-accent: #2563eb;
-  --background: #09090b;
+  --background: #0a0a0a;
   --foreground: #fafafa;
-  --card: #18181b;
+  --card: #171717;
   --card-foreground: #fafafa;
-  --popover: #18181b;
+  --popover: #171717;
   --popover-foreground: #fafafa;
-  --primary: #608df0;
-  --primary-foreground: #000000;
-  --primary-hover: #7098f2;
-  --primary-active: #7da2f3;
-  --secondary: #27272a;
+  --primary: #e5e5e5;
+  --primary-foreground: #171717;
+  --primary-hover: #d4d4d4;
+  --primary-active: #c4c4c4;
+  --secondary: #262626;
   --secondary-foreground: #fafafa;
-  --muted: #27272a;
-  --muted-foreground: #a1a1aa;
-  --accent: #27272a;
+  --muted: #262626;
+  --muted-foreground: #a3a3a3;
+  --accent: #262626;
   --accent-foreground: #fafafa;
-  --border: #3f3f46;
+  --border: #404040;
   --input: #74747d;
-  --ring: #608df0;
-  --sidebar: #111113;
+  --ring: #737373;
+  --sidebar: #171717;
   --sidebar-foreground: #fafafa;
-  --sidebar-primary: #608df0;
-  --sidebar-primary-foreground: #000000;
-  --sidebar-accent: #27272a;
+  --sidebar-primary: #e5e5e5;
+  --sidebar-primary-foreground: #171717;
+  --sidebar-accent: #262626;
   --sidebar-accent-foreground: #fafafa;
-  --sidebar-border: #3f3f46;
-  --sidebar-ring: #608df0;
+  --sidebar-border: #404040;
+  --sidebar-ring: #737373;
   --destructive: #e66767;
   --destructive-foreground: #000000;
   --success: #50a06e;
@@ -163,3 +162,14 @@
   --chart-4: #becc47;
   --chart-5: #47cc68;
 }
+
+/* Family spec: the Attio pack keeps its components but uses the shared sizes. */
+.at-pack.at-pack,
+.at-overlay.at-overlay {
+  --at-font-title: 24px;
+  --at-control-height: 36px;
+  --at-radius-card: calc(var(--radius) + 4px);
+  --at-radius-modal: calc(var(--radius) + 6px);
+}
+.at-pack.at-pack .at-page__inner { padding: 0; }
+.at-pack.at-pack .at-page__titles h1 { line-height: 2rem; }

@@ -136,7 +136,7 @@ export function AuditLog() {
           <article className="grid min-w-0 gap-2 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-start">
             <div className="grid min-w-0 gap-2">
               <div className="flex min-w-0 flex-wrap items-center gap-2"><Badge variant="secondary">{actionLabels[event.action]}</Badge><span className="break-words text-sm text-muted-foreground">by <strong className="font-medium text-foreground">{event.actorLabel}</strong></span></div>
-              <p className="min-w-0 break-words text-sm">Record: {event.recordHref ? <Link className="text-primary underline-offset-4 hover:underline" href={event.recordHref}>{event.recordLabel}</Link> : event.recordLabel}</p>
+              <p className="min-w-0 break-words text-sm">Record: {event.recordHref ? <Link className="font-medium text-primary underline underline-offset-4" href={event.recordHref}>{event.recordLabel}</Link> : event.recordLabel}</p>
               {detailText(event) && <p className="break-words text-xs capitalize text-muted-foreground">{detailText(event)}</p>}
             </div>
             <time className="text-xs text-muted-foreground sm:text-right" dateTime={event.createdAt}>{new Date(event.createdAt).toLocaleString()}</time>
