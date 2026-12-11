@@ -1,7 +1,4 @@
 // Verification exercises only a built image and an explicitly selected disposable database.
-// For a fresh deployment, point DATABASE_URL at its migrated database and run
-// node scripts/verify-template.mjs --issue-setup-code from this checkout.
-// Share the printed one-time code privately with the first Admin for the setup form.
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -19,39 +16,12 @@ import { checkRejectionDelivery, controlledEmailProvider, fixtureConfigurationSe
 
 import { startAuthEmulator } from "./test-native-auth.mjs";
 import { checkCompanyFirstUse } from "./check-company-first-use.mjs";
+import { startPublisherFixture } from "./fixtures/publisher.mjs";
 
 const exec = promisify(execFile);
 const JOB = 'b1000000-0000-4000-8000-000000000001';
 const DRAFT = 'b1000000-0000-4000-8000-000000000003';
 const APPLICATION = 'd1000000-0000-4000-8000-000000000001';
-async function issueSetupCode(databaseUrl) {
-  const setupCode = randomBytes(32).toString('base64url');
-  const digest = createHash('sha256').update(setupCode).digest('hex');
-  const client = new pg.Client({ connectionString: databaseUrl });
-  await client.connect();
-  try {
-    await client.query('BEGIN');
-    await client.query("SELECT pg_advisory_xact_lock(hashtext('recruiting_workspace_bootstrap'))");
-    const { rowCount } = await client.query(`
-      INSERT INTO verification (id, identifier, value, created_at, expires_at)
-      SELECT $1, 'morrow:workspace-setup', 'primary', statement_timestamp(),
-             statement_timestamp() + interval '10 minutes'
-      WHERE NOT EXISTS (SELECT 1 FROM workspace WHERE singleton_key = 'primary')
-    `, [digest]);
-    if (rowCount !== 1) throw new Error('Workspace setup has already been completed.');
-    await client.query('COMMIT');
-    return setupCode;
-  } finally {
-    await client.end();
-  }
-}
-
-async function issueDeploymentSetupCode() {
-  const databaseUrl = process.env.DATABASE_URL;
-  if (!databaseUrl) throw new Error('Set DATABASE_URL for the migrated deployment database.');
-  console.log(await issueSetupCode(databaseUrl));
-}
-
 async function run(command, args, options = {}) {
   try { const r = await exec(command, args, { timeout: 240000, maxBuffer: 16 * 1024 * 1024, ...options }); process.stdout.write(r.stdout); process.stderr.write(r.stderr); }
   catch (error) { process.stdout.write(error.stdout || ''); process.stderr.write(error.stderr || ''); throw error; }
@@ -266,24 +236,26 @@ async function main() {
     const bootstrapName = `morrow_phase1_${randomUUID().replaceAll('-', '')}`;
     const bootstrapUrl = new URL(databaseUrl); bootstrapUrl.pathname = `/${bootstrapName}`;
     const bootstrapOrigin = new URL(origin); bootstrapOrigin.port = String(Number(origin.port || 80) + 1);
-    await db.query(`CREATE DATABASE "${bootstrapName}"`);
+    const publisher = await startPublisherFixture();
     try {
-      const env = { ...process.env, DATABASE_URL: bootstrapUrl.href, NEANDER_TEMPLATE_TEST_DATABASE_URL: bootstrapUrl.href };
+      await db.query(`CREATE DATABASE "${bootstrapName}"`);
+      const env = { ...process.env, ...emulator.environment, DATABASE_URL: bootstrapUrl.href, NEANDER_TEMPLATE_TEST_DATABASE_URL: bootstrapUrl.href };
       await run(process.execPath, ['.neander/migrate.mjs'], { env });
-      await start(`${name}-bootstrap`, bootstrapOrigin.origin, bootstrapUrl.href);
-      const setupCode = await issueSetupCode(bootstrapUrl.href);
-      await run(process.execPath, [
-        '--import', './tests/fixtures/phase1-setup-code.mjs',
-        'scripts/check-phase1.mjs', bootstrapOrigin.origin,
-      ], { env: { ...env, MORROW_PHASE1_SETUP_CODE: setupCode } });
-      const browserSetupCode = await issueSetupCode(bootstrapUrl.href);
+      await start(`${name}-bootstrap`, bootstrapOrigin.origin, bootstrapUrl.href, `NEANDER_AUTH_FIRST_PUBLISHER_URL=${publisher.containerUrl}\n`);
+      const httpEmail = `phase-admin-${randomUUID()}@example.invalid`;
+      publisher.setEmail(httpEmail);
+      await run(process.execPath, ['scripts/check-phase1.mjs', bootstrapOrigin.origin], { env: { ...env, MORROW_TEST_PUBLISHER_EMAIL: httpEmail } });
+      const browserEmail = `company-${randomUUID()}@morrow.test`;
+      publisher.setEmail(browserEmail);
+      Object.assign(process.env, emulator.environment);
       await checkCompanyFirstUse(browser, bootstrapOrigin.origin, null, async () => {
         await exec('docker', ['restart', `${name}-bootstrap`], { timeout: 60000 });
         await ready(bootstrapOrigin.origin);
-      }, browserSetupCode);
+      }, browserEmail);
     } finally {
+      await publisher.close();
       await exec('docker', ['rm', '--force', `${name}-bootstrap`], { timeout: 30000 }).catch(() => {});
-      await db.query(`DROP DATABASE "${bootstrapName}" WITH (FORCE)`);
+      await db.query(`DROP DATABASE IF EXISTS "${bootstrapName}" WITH (FORCE)`);
     }
     console.log('PASS: Morrow built-image/browser, fictional data, repeat seed preservation, real PDF/DOCX uploads/private resumes, duplicate and submission limit, persistent edits; retained four-role bootstrap and phase2/3 recruiting/API suites.');
   } finally {
@@ -294,11 +266,4 @@ async function main() {
     await rm(directory, { recursive: true, force: true });
   }
 }
-if (process.argv[2] === '--issue-setup-code') {
-  issueDeploymentSetupCode().catch(() => {
-    console.error('Could not issue a setup code. Check DATABASE_URL, database migrations, and workspace setup status.');
-    process.exitCode = 1;
-  });
-} else {
-  main().catch(error => { console.error(error); process.exitCode = 1; });
-}
+main().catch(error => { console.error(error); process.exitCode = 1; });

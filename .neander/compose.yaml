@@ -38,11 +38,10 @@ x-neander:
     provider: null
     generator: opaque-random
   - service: web
-    name: DEMO_PASSWORD
+    name: NEANDER_AUTH_FIRST_PUBLISHER_URL
     required: true
-    source: generated
-    provider: null
-    generator: opaque-random
+    source: provisioned
+    provider: Neander
   probes:
     - path: /api/health
       success_status_range: 2xx

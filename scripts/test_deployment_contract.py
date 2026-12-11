@@ -15,7 +15,9 @@ class DeploymentExamplesTests(unittest.TestCase):
     def test_installed_app_recipe_declares_database_and_email_auth(self):
         metadata = yaml.safe_load((ROOT / '.neander/compose.yaml').read_text())['x-neander']
         requirements = {item['name']: item for item in metadata['environment']}
-        self.assertEqual(set(requirements), {'DATABASE_URL', 'BETTER_AUTH_URL', 'BETTER_AUTH_SECRET', 'DEMO_PASSWORD'})
+        self.assertEqual(set(requirements), {
+            'DATABASE_URL', 'BETTER_AUTH_URL', 'BETTER_AUTH_SECRET', 'NEANDER_AUTH_FIRST_PUBLISHER_URL',
+        })
         self.assertEqual(metadata['contract_version'], 2)
         self.assertEqual(metadata['managed_services'], {'web': ['auth', 'email']})
         self.assertFalse(any(row['source'] == 'user' for row in requirements.values()))
@@ -24,11 +26,12 @@ class DeploymentExamplesTests(unittest.TestCase):
         self.assertEqual(requirements['DATABASE_URL']['provider'], 'Neon')
         self.assertEqual(requirements['BETTER_AUTH_URL']['provider'], 'Neander')
         self.assertEqual(requirements['BETTER_AUTH_URL']['binding'], 'public_origin')
+        self.assertEqual(requirements['NEANDER_AUTH_FIRST_PUBLISHER_URL']['source'], 'provisioned')
+        self.assertEqual(requirements['NEANDER_AUTH_FIRST_PUBLISHER_URL']['provider'], 'Neander')
         self.assertIsNone(requirements['BETTER_AUTH_SECRET']['provider'])
         self.assertEqual(requirements['BETTER_AUTH_SECRET']['generator'], 'opaque-random')
-        self.assertEqual(requirements['DEMO_PASSWORD']['source'], 'generated')
-        self.assertIsNone(requirements['DEMO_PASSWORD']['provider'])
-        self.assertEqual(requirements['DEMO_PASSWORD']['generator'], 'opaque-random')
+        template = yaml.safe_load((ROOT / '.neander/template.yaml').read_text())
+        self.assertEqual(template['seed']['command'], ['pnpm', 'run', 'db:seed', '--initial-publish'])
 
     def test_database_and_auth_recipes_declare_complete_requirements(self):
         examples = list((ROOT / '.neander/blocks').glob('*/.neander/compose.yaml.example'))
