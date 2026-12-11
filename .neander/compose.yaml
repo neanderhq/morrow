@@ -39,9 +39,9 @@ x-neander:
     generator: opaque-random
   - service: web
     name: NEANDER_AUTH_FIRST_PUBLISHER_URL
-    required: true
+    required: false
     source: provisioned
-    provider: Neander
+    provider: IdentityPlatform
   probes:
     - path: /api/health
       success_status_range: 2xx

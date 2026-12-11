@@ -27,7 +27,7 @@ class DeploymentExamplesTests(unittest.TestCase):
         self.assertEqual(requirements['BETTER_AUTH_URL']['provider'], 'Neander')
         self.assertEqual(requirements['BETTER_AUTH_URL']['binding'], 'public_origin')
         self.assertEqual(requirements['NEANDER_AUTH_FIRST_PUBLISHER_URL']['source'], 'provisioned')
-        self.assertEqual(requirements['NEANDER_AUTH_FIRST_PUBLISHER_URL']['provider'], 'Neander')
+        self.assertEqual(requirements['NEANDER_AUTH_FIRST_PUBLISHER_URL']['provider'], 'IdentityPlatform')
         self.assertIsNone(requirements['BETTER_AUTH_SECRET']['provider'])
         self.assertEqual(requirements['BETTER_AUTH_SECRET']['generator'], 'opaque-random')
         template = yaml.safe_load((ROOT / '.neander/template.yaml').read_text())
