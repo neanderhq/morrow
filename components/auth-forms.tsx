@@ -14,14 +14,14 @@ import { copyTextToClipboard } from "@/lib/copy-to-clipboard";
 
 type MessageState = { type: "error" | "success"; text: string } | null;
 
-function Message({ value, focusError = false }: { value: MessageState; focusError?: boolean }) {
+function Message({ value, focusMessage = false }: { value: MessageState; focusMessage?: boolean }) {
   const message = useRef<HTMLParagraphElement>(null);
   useEffect(() => {
-    if (focusError && value?.type === "error") message.current?.focus();
-  }, [focusError, value]);
+    if (focusMessage && value) message.current?.focus();
+  }, [focusMessage, value]);
   if (!value) return null;
   const Icon = value.type === "error" ? AlertCircle : CheckCircle2;
-  return <p ref={message} tabIndex={focusError && value.type === "error" ? -1 : undefined} role={value.type === "error" ? "alert" : "status"} className={`flex items-start gap-2 rounded-md border p-3 text-sm ${value.type === "error" ? "border-destructive/30 bg-destructive/5 text-destructive" : "border-success/30 bg-success/5 text-success"}`}><Icon className="mt-0.5 size-4 shrink-0" />{value.text}</p>;
+  return <p ref={message} tabIndex={focusMessage ? -1 : undefined} role={value.type === "error" ? "alert" : "status"} className={`flex items-start gap-2 rounded-md border p-3 text-sm ${value.type === "error" ? "border-destructive/30 bg-destructive/5 text-destructive" : "border-success/30 bg-success/5 text-success"}`}><Icon className="mt-0.5 size-4 shrink-0" />{value.text}</p>;
 }
 
 function Field({ id, label, type = "text", autoComplete, required = true }: { id: string; label: string; type?: string; autoComplete?: string; required?: boolean }) {
@@ -33,6 +33,7 @@ export function SetupForm() {
   const [code, setCode] = useState("");
   const [message, setMessage] = useState<MessageState>(null);
   const [busy, setBusy] = useState(false);
+  const form = useRef<HTMLFormElement>(null);
 
   useEffect(() => {
     const url = new URL(location.href);
@@ -56,7 +57,7 @@ export function SetupForm() {
         return;
       }
       if (code) {
-        router.push("/login");
+        router.push("/login?setup=complete");
       } else {
         setMessage({ type: "success", text: "If this is the publisher’s email, you’ll receive a sign-in link." });
       }
@@ -67,16 +68,20 @@ export function SetupForm() {
     }
   }
 
-  return <form method="post" onSubmit={submit} className="grid gap-5">
+  return <form ref={form} method="post" onSubmit={submit} className="grid gap-5">
     {code && <Field id="workspaceName" label="Company or workspace name" autoComplete="organization" />}
     <div className={code ? "grid gap-4 sm:grid-cols-2" : "grid gap-2"}>
       {code && <Field id="name" label="Your name" autoComplete="name" />}
       <Field id="email" label="Work email" type="email" autoComplete="email" />
     </div>
     {code && <div className="grid gap-2"><Label htmlFor="password">Password</Label><Input id="password" name="password" type="password" autoComplete="new-password" minLength={12} maxLength={128} aria-describedby="setup-password-hint" required /><p id="setup-password-hint" className="text-xs text-muted-foreground">Use at least 12 characters.</p></div>}
-    <Message value={message} focusError />
+    <Message value={message} focusMessage />
     <Button type="submit" disabled={busy}>{busy && <LoaderCircle className="animate-spin" />}{code ? "Create workspace" : "Send sign-in link"}</Button>
-    {code && <Button type="button" variant="link" onClick={() => { setCode(""); setMessage(null); }}>Request a new sign-in link</Button>}
+    {code && <Button type="button" variant="link" onClick={() => {
+      setCode("");
+      setMessage(null);
+      form.current?.querySelector<HTMLInputElement>("#email")?.focus();
+    }}>Request a new sign-in link</Button>}
   </form>;
 }
 
@@ -84,6 +89,19 @@ export function LoginForm() {
   const router = useRouter();
   const [message, setMessage] = useState<MessageState>(null);
   const [busy, setBusy] = useState(false);
+  const [setupComplete, setSetupComplete] = useState(false);
+  const form = useRef<HTMLFormElement>(null);
+
+  useEffect(() => {
+    const url = new URL(location.href);
+    if (url.searchParams.get("setup") !== "complete") return;
+    url.searchParams.delete("setup");
+    history.replaceState(null, "", url);
+    queueMicrotask(() => setSetupComplete(true));
+  }, []);
+  useEffect(() => {
+    if (setupComplete) form.current?.querySelector<HTMLInputElement>("#email")?.focus();
+  }, [setupComplete]);
 
   async function submit(formData: FormData) {
     setBusy(true);
@@ -96,7 +114,8 @@ export function LoginForm() {
     router.refresh();
   }
 
-  return <form action={submit} className="grid gap-5">
+  return <form ref={form} action={submit} className="grid gap-5">
+    {setupComplete && <Message value={{ type: "success", text: "Workspace created. Sign in with your new Admin account." }} />}
     <Field id="email" label="Email address" type="email" autoComplete="email" />
     <Field id="password" label="Password" type="password" autoComplete="current-password" />
     <Message value={message} />

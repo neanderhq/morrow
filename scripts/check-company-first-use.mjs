@@ -75,6 +75,7 @@ export async function checkCompanyFirstUse(browser, origin, capture, restart, ad
     await page.getByLabel('Work email').fill(adminEmail);
     await activate(page, page.getByRole('button', { name: 'Send sign-in link' }));
     await page.getByRole('status').getByText(/receive a sign-in link/).waitFor();
+    assert.ok(await page.getByRole('status').evaluate((node) => node === document.activeElement));
     const link = await readPublisherLink(adminEmail);
     assert.ok(link?.oobCode);
     const claim = new URL('/setup', origin);
@@ -98,6 +99,8 @@ export async function checkCompanyFirstUse(browser, origin, capture, restart, ad
     await company.fill('Juniper Instruments');
     await activate(page, page.getByRole('button', { name: 'Create workspace' }));
     await page.waitForURL('**/login');
+    await page.getByRole('status').getByText(/workspace created/i).waitFor();
+    assert.ok(await page.getByLabel('Email address').evaluate((node) => node === document.activeElement));
     await signIn(page, adminEmail);
     await page.getByRole('heading', { name: 'Good to see you, Lena' }).waitFor();
     await captureScreen(page, '02-admin-first-actions-phone');

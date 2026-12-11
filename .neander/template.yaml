@@ -9,7 +9,7 @@ description: |
 
   Assign versioned interview scorecards, record agreed interview times with a time zone, and copy details for manual sharing. Recruiters can prepare a rejection for one application and send it using Neander-managed email, or reject without email.
 
-  The sample workspace uses fictional data. Staff invitations and password reset links are shared manually.
+  A separate development sample uses fictional data. Staff invitations and password reset links are shared manually.
 category: People & HR
 best_for: Small recruiting teams managing applications and interviews
 features:
@@ -25,7 +25,7 @@ features:
 included:
   - Morrow recruiting workspace and public careers pages
   - PostgreSQL migrations and session authentication
-  - Fictional staff, jobs, candidates and sample PDF resumes
+  - Optional fictional staff, jobs, candidates and sample PDF resumes for development
   - Manual invitation and reset-link workflow
   - Interview scorecards and manual scheduling
   - Rejection email preview and Neander-managed delivery
@@ -43,4 +43,4 @@ commands:
   test: [pnpm, run, test]
   verify: [pnpm, run, test:template]
 seed:
-  command: [pnpm, run, db:seed]
+  command: [pnpm, run, db:seed, --initial-publish]

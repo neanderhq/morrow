@@ -3,7 +3,9 @@ import { hashFixturePassword } from "../server/legacy-password.ts";
 import { makePdf } from './fixtures/resume.mjs';
 
 const password = process.env.DEMO_PASSWORD;
-if (!process.env.DATABASE_URL || !password || password.length < 12 || password.length > 128) throw new Error('DATABASE_URL and generated DEMO_PASSWORD (12–128 characters) are required');
+const initialPublish = process.argv.includes('--initial-publish');
+if (!process.env.DATABASE_URL) throw new Error('DATABASE_URL is required');
+if (!initialPublish && (!password || password.length < 12 || password.length > 128)) throw new Error('DEMO_PASSWORD (12–128 characters) is required for the sample workspace');
 const db = new Client({ connectionString: process.env.DATABASE_URL });
 const workspace = 'a1000000-0000-4000-8000-000000000001';
 const staff = [
@@ -12,8 +14,7 @@ const staff = [
   ['morrow-demo-manager', 'Taylor Reed', 'manager@morrow.test', 'hiring_manager'],
   ['morrow-demo-interviewer', 'Casey Brooks', 'interviewer@morrow.test', 'interviewer'],
 ];
-await db.connect();
-try {
+async function seedSample(samplePassword: string) {
   await db.query('BEGIN');
   await db.query("SELECT pg_advisory_xact_lock(hashtext('recruiting_workspace_bootstrap'))");
   const existing = await db.query("SELECT id FROM workspace WHERE singleton_key='primary'");
@@ -21,7 +22,7 @@ try {
     await db.query('COMMIT');
     console.log('Existing workspace preserved; no accounts, passwords or recruiting records changed.');
   } else {
-    const hashed = await hashFixturePassword(password);
+    const hashed = await hashFixturePassword(samplePassword);
     await db.query('INSERT INTO workspace (id,name) VALUES ($1,$2)', [workspace,'Morrow Demo']);
     for (const [id,name,email,role] of staff) {
       await db.query('INSERT INTO "user" (id,name,email,email_verified) VALUES ($1,$2,$3,true)', [id,name,email]);
@@ -57,6 +58,15 @@ try {
     }
     await db.query('COMMIT');
     console.log('Seeded Morrow Demo: four staff roles, three jobs, four fictional candidates and five applications. Use your generated DEMO_PASSWORD; no email was sent.');
+  }
+}
+
+await db.connect();
+try {
+  if (initialPublish) {
+    await db.query('SELECT id FROM workspace LIMIT 0');
+  } else if (password) {
+    await seedSample(password);
   }
 } catch (error) { await db.query('ROLLBACK'); throw error; }
 finally { await db.end(); }
