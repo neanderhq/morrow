@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { AuthLinks, authSubmitClass } from "./auth-frame";
 import { resetCompletionFeedback } from "../server/reset-feedback";
 import { copyTextToClipboard } from "@/lib/copy-to-clipboard";
 
@@ -76,12 +77,12 @@ export function SetupForm() {
     </div>
     {code && <div className="grid gap-2"><Label htmlFor="password">Password</Label><Input id="password" name="password" type="password" autoComplete="new-password" minLength={12} maxLength={128} aria-describedby="setup-password-hint" required /><p id="setup-password-hint" className="text-xs text-muted-foreground">Use at least 12 characters.</p></div>}
     <Message value={message} focusMessage />
-    <Button type="submit" disabled={busy}>{busy && <LoaderCircle className="animate-spin" />}{code ? "Create workspace" : "Send sign-in link"}</Button>
-    {code && <Button type="button" variant="link" onClick={() => {
+    <Button type="submit" disabled={busy} className={authSubmitClass}>{busy && <LoaderCircle className="animate-spin" />}{code ? "Create workspace" : "Send sign-in link"}</Button>
+    {code && <AuthLinks inForm><Button type="button" variant="ghost" className="min-h-11 w-full" onClick={() => {
       setCode("");
       setMessage(null);
       form.current?.querySelector<HTMLInputElement>("#email")?.focus();
-    }}>Request a new sign-in link</Button>}
+    }}>Request a new sign-in link</Button></AuthLinks>}
   </form>;
 }
 
@@ -119,8 +120,8 @@ export function LoginForm() {
     <Field id="email" label="Email address" type="email" autoComplete="email" />
     <Field id="password" label="Password" type="password" autoComplete="current-password" />
     <Message value={message} />
-    <Button type="submit" disabled={busy}>{busy && <LoaderCircle className="animate-spin" />}Sign in</Button>
-    <p className="text-sm leading-6 text-muted-foreground">Forgot your password? Ask your workspace Admin to create a secure reset link. Your Admin shares the reset link with you.</p>
+    <Button type="submit" disabled={busy} className={authSubmitClass}>{busy && <LoaderCircle className="animate-spin" />}Sign in</Button>
+    <AuthLinks inForm><p className="text-center text-sm leading-6 text-muted-foreground">Forgot your password? Ask your workspace Admin to create a secure reset link. Your Admin shares the reset link with you.</p></AuthLinks>
   </form>;
 }
 
@@ -140,7 +141,7 @@ export function InviteAcceptForm({ token, email }: { token: string; email: strin
     setTimeout(() => router.push("/login"), 900);
   }
 
-  return <form action={submit} className="grid gap-5"><div className="grid gap-2"><Label htmlFor="invited-email">Email address</Label><Input id="invited-email" value={email} readOnly /></div><Field id="name" label="Your name" autoComplete="name" /><div className="grid gap-2"><Label htmlFor="password">Create password</Label><Input id="password" name="password" type="password" autoComplete="new-password" minLength={12} maxLength={128} required /><p className="text-xs text-muted-foreground">At least 12 characters.</p></div><Message value={message} /><Button type="submit" disabled={busy}>{busy && <LoaderCircle className="animate-spin" />}Accept invitation</Button></form>;
+  return <form action={submit} className="grid gap-5"><div className="grid gap-2"><Label htmlFor="invited-email">Email address</Label><Input id="invited-email" value={email} readOnly /></div><Field id="name" label="Your name" autoComplete="name" /><div className="grid gap-2"><Label htmlFor="password">Create password</Label><Input id="password" name="password" type="password" autoComplete="new-password" minLength={12} maxLength={128} required /><p className="text-xs text-muted-foreground">At least 12 characters.</p></div><Message value={message} /><Button type="submit" disabled={busy} className={authSubmitClass}>{busy && <LoaderCircle className="animate-spin" />}Accept invitation</Button></form>;
 }
 
 export function ResetPasswordForm({ token }: { token?: string }) {
@@ -184,7 +185,7 @@ export function ResetPasswordForm({ token }: { token?: string }) {
     setBusy(false);
   }
 
-  return <form action={submit} className="grid gap-5"><div className="grid gap-2"><Label htmlFor="password">New password</Label><Input id="password" name="password" type="password" autoComplete="new-password" minLength={12} maxLength={128} required /></div><div className="grid gap-2"><Label htmlFor="confirm">Confirm new password</Label><Input id="confirm" name="confirm" type="password" autoComplete="new-password" minLength={12} maxLength={128} required /></div><p className="text-xs text-muted-foreground">Use at least 12 characters.</p><Message value={message} />{confirmation && <div role="status" className="grid gap-2 rounded-md border border-success/30 bg-success/5 p-3 text-sm text-success"><p>{confirmation}</p><Link href="/login" className="font-medium underline underline-offset-4">Continue to sign in</Link></div>}{logoutWarning && <p role="alert" className="rounded-md border border-warning/30 bg-warning/5 p-3 text-sm text-warning">{logoutWarning}</p>}<Button type="submit" disabled={busy}>{busy && <LoaderCircle className="animate-spin" />}Update password</Button></form>;
+  return <form action={submit} className="grid gap-5"><div className="grid gap-2"><Label htmlFor="password">New password</Label><Input id="password" name="password" type="password" autoComplete="new-password" minLength={12} maxLength={128} required /></div><div className="grid gap-2"><Label htmlFor="confirm">Confirm new password</Label><Input id="confirm" name="confirm" type="password" autoComplete="new-password" minLength={12} maxLength={128} required /></div><p className="text-xs text-muted-foreground">Use at least 12 characters.</p><Message value={message} />{confirmation && <div role="status" className="grid gap-2 rounded-md border border-success/30 bg-success/5 p-3 text-sm text-success"><p>{confirmation}</p><Link href="/login" className="font-medium underline underline-offset-4">Continue to sign in</Link></div>}{logoutWarning && <p role="alert" className="rounded-md border border-warning/30 bg-warning/5 p-3 text-sm text-warning">{logoutWarning}</p>}<Button type="submit" disabled={busy} className={authSubmitClass}>{busy && <LoaderCircle className="animate-spin" />}Update password</Button></form>;
 }
 
 export function ProfileEditor({ initialName, email, role }: { initialName: string; email: string; role: string }) {
