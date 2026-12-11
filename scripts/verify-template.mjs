@@ -28,12 +28,14 @@ async function run(command, args, options = {}) {
 }
 async function main() {
   const image = process.env.NEANDER_TEMPLATE_IMAGE, databaseUrl = process.env.NEANDER_TEMPLATE_TEST_DATABASE_URL;
-  const password = process.env.DEMO_PASSWORD, secret = process.env.BETTER_AUTH_SECRET;
-  assert.ok(image && databaseUrl && password && secret, 'Use a built image, explicitly disposable database and generated test secrets');
+  assert.ok(image && databaseUrl, 'Use a built image and explicitly disposable database');
   assert.equal(process.env.DATABASE_URL, databaseUrl);
-  const origin = new URL(process.env.BETTER_AUTH_URL);
+  const origin = new URL(process.env.BETTER_AUTH_URL ?? process.env.NEANDER_TEMPLATE_TEST_ORIGIN);
   assert.ok(origin.protocol === 'http:' && ['127.0.0.1', 'localhost'].includes(origin.hostname));
   assert.ok(['127.0.0.1', 'localhost'].includes(new URL(databaseUrl).hostname));
+  const password = process.env.DEMO_PASSWORD ?? randomBytes(24).toString('hex');
+  const secret = process.env.BETTER_AUTH_SECRET ?? randomBytes(32).toString('hex');
+  const seed = () => run('pnpm', ['db:seed'], { env: { ...process.env, DEMO_PASSWORD: password } });
   const directory = await mkdtemp(join(tmpdir(), 'morrow-check-')), name = `morrow-check-${randomUUID().slice(0, 12)}`;
   const db = new pg.Client({ connectionString: databaseUrl });
   let browser, emulator, connected = false;
@@ -60,11 +62,12 @@ async function main() {
   try {
     emulator = await startAuthEmulator();
     await db.connect(); connected = true;
+    await seed();
     await start(name, origin.origin, databaseUrl);
     const snapshot = (await db.query('SELECT id,title,state FROM job ORDER BY id')).rows;
     assert.equal(snapshot.length, 3);
     const hashes = (await db.query('SELECT id,password FROM account ORDER BY id')).rows;
-    await run('pnpm', ['db:seed']);
+    await seed();
     assert.deepEqual((await db.query('SELECT id,title,state FROM job ORDER BY id')).rows, snapshot);
     assert.deepEqual((await db.query('SELECT id,password FROM account ORDER BY id')).rows, hashes);
     assert.equal((await db.query('SELECT count(*)::int AS n FROM application')).rows[0].n, 5);
@@ -180,7 +183,7 @@ async function main() {
     assert.equal((await anonymous.request.post(`${origin.origin}/api/careers/${JOB}/applications`, {
       headers: { origin: origin.origin }, multipart: { fullName: 'Throttled Fixture', email: `blocked-${randomUUID()}@candidate.test`, resume: { name: 'sample.pdf', mimeType: 'application/pdf', buffer: makePdf() } },
     })).status(), 429);
-    await run('pnpm', ['db:seed']); await exec('docker', ['restart', name], { timeout: 60000 }); await ready(origin.origin);
+    await seed(); await exec('docker', ['restart', name], { timeout: 60000 }); await ready(origin.origin);
     assert.equal((await json(await context.request.get(`${origin.origin}/api/jobs`))).jobs.find(item => item.id === JOB).title, editedTitle);
     for (const id of uploaded) assert.equal((await context.request.get(`${origin.origin}/api/applications/${id}`)).status(), 200);
     // Prove authentication throttling still applies to one client. Independent
