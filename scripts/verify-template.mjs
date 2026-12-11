@@ -407,6 +407,7 @@ async function main() {
       const env = { ...process.env, ...emulator.environment, DATABASE_URL: bootstrapUrl.href, NEANDER_TEMPLATE_TEST_DATABASE_URL: bootstrapUrl.href };
       await run(process.execPath, ['.neander/migrate.mjs'], { env });
       await start(`${name}-bootstrap`, bootstrapOrigin.origin, bootstrapUrl.href, `${mailEnvironmentFile}NEANDER_AUTH_FIRST_PUBLISHER_URL=${publisher.containerUrl}\n`);
+      await startApplicationMailbox(`${name}-bootstrap`);
       const httpEmail = `phase-admin-${randomUUID()}@example.invalid`;
       publisher.setEmail(httpEmail);
       await run(process.execPath, ['scripts/check-phase1.mjs', bootstrapOrigin.origin], { env: { ...env, MORROW_TEST_PUBLISHER_EMAIL: httpEmail } });
