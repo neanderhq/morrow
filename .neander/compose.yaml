@@ -38,6 +38,11 @@ x-neander:
     provider: null
     generator: opaque-random
   - service: web
+    name: NEANDER_AUTH_FIRST_PUBLISHER_URL
+    required: true
+    source: provisioned
+    provider: Neander
+  - service: web
     name: DEMO_PASSWORD
     required: true
     source: generated

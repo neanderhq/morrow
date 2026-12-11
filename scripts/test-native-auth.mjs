@@ -66,7 +66,7 @@ export async function startAuthEmulator() {
     admin = initializeApp({ projectId }, projectId);
     const manager = getAuth(admin).tenantManager();
     const config = await manager.createTenant({
-      displayName: 'Morrow test workspace', emailSignInConfig: { enabled: true, passwordRequired: true },
+      displayName: 'Morrow test workspace', emailSignInConfig: { enabled: true, passwordRequired: false },
     });
     const second = await manager.createTenant({
       displayName: 'Morrow isolated tenant', emailSignInConfig: { enabled: true, passwordRequired: true },
