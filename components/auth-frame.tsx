@@ -8,7 +8,7 @@ export function AuthFrame({ title, description, children }: { title: string; des
         <span aria-hidden="true" className="grid size-11 place-items-center rounded-xl bg-primary text-lg font-semibold text-primary-foreground">M</span>
         <span className="text-[28px] font-semibold tracking-[-0.035em]">Morrow</span>
       </div>
-      <section className="min-w-0 rounded-2xl border bg-card p-8 text-card-foreground shadow-[0_1px_2px_rgb(0_0_0/0.04)] [&_[data-slot=input]]:h-11 [&_[data-slot=input]]:bg-background">
+      <section data-slot="card" className="min-w-0 rounded-2xl border bg-card p-8 text-card-foreground shadow-[0_1px_2px_rgb(0_0_0/0.04)] [&_[data-slot=input]]:h-11 [&_[data-slot=input]]:bg-background">
         <h1 className="text-2xl font-semibold tracking-[-0.025em]">{title}</h1>
         {description && <p className="mt-2.5 text-sm leading-[1.6] text-muted-foreground">{description}</p>}
         <div className="mt-7">{children}</div>
