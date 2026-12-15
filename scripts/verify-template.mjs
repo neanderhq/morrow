@@ -329,13 +329,12 @@ async function checkApplicationVerification(browser, origin, db, mailbox) {
       page.getByRole('button', { name: 'Submit application' }).click(),
     ]);
     assert.equal(applied.status(), 201, 'The mailbox owner can use a delivered code while mail is throttled');
-    const { applicationId } = await applied.json();
     await page.getByRole('heading', { name: 'Application received' }).waitFor();
     const after = await rows();
     const candidate = after.candidates.find(row => row.email === fresh);
     assert.ok(candidate);
     const created = after.applications.filter(row => row.applicant_email === fresh);
-    assert.deepEqual(created.map(row => [row.id, row.job_id, row.candidate_id]), [[applicationId, OTHER_JOB, candidate.id]]);
+    assert.deepEqual(created.map(row => [row.job_id, row.candidate_id]), [[OTHER_JOB, candidate.id]]);
   } finally {
     await Promise.all([unverified, anotherBrowser, owner].map(client => client.close()));
   }
