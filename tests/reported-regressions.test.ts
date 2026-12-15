@@ -195,16 +195,14 @@ test("invalid application bodies use the attempt budget and exhausted clients ca
   assert.equal(body?.locked, false);
 });
 
-test("application email proof expires and is bound to the recipient, job and browser", () => {
+test("application email proof is scoped to the recipient and expires", () => {
   const secret = "application-email-fixture-secret";
-  const scope = { jobId: "fictional-job", email: "applicant@example.test", clientKey: "applicant-browser" };
+  const email = "applicant@example.test";
   const now = 1_800_000_000_000;
-  const code = issueApplicationEmailCode(secret, scope, now);
-  assert.equal(verifyApplicationEmailCode(secret, scope, code, now + 1), true);
-  assert.equal(verifyApplicationEmailCode(secret, { ...scope, email: "another@example.test" }, code, now), false);
-  assert.equal(verifyApplicationEmailCode(secret, { ...scope, jobId: "another-job" }, code, now), false);
-  assert.equal(verifyApplicationEmailCode(secret, { ...scope, clientKey: "another-browser" }, code, now), false);
-  assert.equal(verifyApplicationEmailCode(secret, scope, code, now + 15 * 60_000), false);
+  const code = issueApplicationEmailCode(secret, email, now);
+  assert.equal(verifyApplicationEmailCode(secret, email, code, now + 1), true);
+  assert.equal(verifyApplicationEmailCode(secret, "another@example.test", code, now), false);
+  assert.equal(verifyApplicationEmailCode(secret, email, code, now + 15 * 60_000), false);
 });
 
 test("the application route separates invalid and unverified attempts from the five-submission quota", async () => {

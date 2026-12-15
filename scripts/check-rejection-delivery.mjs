@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { json, screen, signIn } from './check-next-recruiting.mjs';
+import { fixtureSender } from './fixtures/email.mjs';
 
 const APPLICATION = 'd1000000-0000-4000-8000-000000000001';
 const CANCEL = 'd1000000-0000-4000-8000-000000000002';

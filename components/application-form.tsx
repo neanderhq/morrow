@@ -94,6 +94,7 @@ export function ApplicationForm({ jobId }: { jobId: string }) {
         autoComplete="one-time-code" autoCapitalize="none" spellCheck={false} aria-describedby="verification-hint" />
     </div>}
     <Button type="submit" disabled={pending}>{pending ? "Please wait…" : verificationRequired ? "Submit application" : "Send verification code"}</Button>
+    {!verificationRequired && <Button type="button" variant="outline" disabled={pending} onClick={() => setVerificationRequired(true)}>Use an existing code</Button>}
     {verificationRequired && <Button type="submit" value="resend" formNoValidate variant="outline" disabled={pending}>Send a new code</Button>}
   </form>;
 }

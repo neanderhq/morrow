@@ -116,11 +116,10 @@ export const POST = createApplicationPost({
   getClientSecret: () => process.env.BETTER_AUTH_SECRET ?? "",
   limiter: { consumeApplicationAttempt, consumeApplicationSubmission },
   validate: validateApplication,
-  async verify({ jobId }, { email, verificationCode }, clientKey, secret) {
-    const scope = { jobId, email, clientKey };
+  async verify(_job, { email, verificationCode }, clientKey, secret) {
     if (verificationCode) {
-      if (verifyApplicationEmailCode(secret, scope, verificationCode)) return;
-      return response("Enter the verification code for this application or request a new one.", 400);
+      if (verifyApplicationEmailCode(secret, email, verificationCode)) return;
+      return response("Enter a valid verification code for this email address or request a new one.", 400);
     }
 
     const config = emailConfig();
@@ -133,7 +132,7 @@ export const POST = createApplicationPost({
       if (!limit.accepted) return applicationRateLimitResponse(limit.retryAfterSeconds);
     }
 
-    const code = issueApplicationEmailCode(secret, scope);
+    const code = issueApplicationEmailCode(secret, email);
     const sent = await sendManagedEmail(config, {
       sender: config.from, recipient: email, subject: "Verify your application email",
       body: `Enter this code in your application form: ${code}\n\nThe code expires in 15 minutes. If you did not request it, you can ignore this email.`,

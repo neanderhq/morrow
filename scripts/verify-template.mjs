@@ -11,7 +11,7 @@ import { chromium } from 'playwright';
 import pg from 'pg';
 import { makePdf, makeDocx } from './fixtures/resume.mjs';
 import { checkBrowserJourneys } from './check-browser-journeys.mjs';
-import { checkNextRecruiting } from './check-next-recruiting.mjs';
+import { checkNextRecruiting, signIn } from './check-next-recruiting.mjs';
 import { checkRejectionDelivery } from './check-rejection-delivery.mjs';
 import { fixturePort, fixtureSettings, openEmailFixture } from './fixtures/email.mjs';
 
@@ -21,6 +21,7 @@ import { startPublisherFixture } from "./fixtures/publisher.mjs";
 
 const exec = promisify(execFile);
 const JOB = 'b1000000-0000-4000-8000-000000000001';
+const OTHER_JOB = 'b1000000-0000-4000-8000-000000000002';
 const DRAFT = 'b1000000-0000-4000-8000-000000000003';
 const APPLICATION = 'd1000000-0000-4000-8000-000000000001';
 async function run(command, args, options = {}) {
@@ -211,13 +212,19 @@ async function main() {
     const integrationEnv = { ...process.env, MORROW_PHASE_MAIL_CONTAINER: name, PHASE2_ADMIN_EMAIL: 'admin@morrow.test', PHASE2_ADMIN_PASSWORD: password, PHASE3_ADMIN_EMAIL: 'admin@morrow.test', PHASE3_ADMIN_PASSWORD: password };
     await run('pnpm', ['test:phase2', origin.origin], { env: integrationEnv });
     await run('pnpm', ['test:phase3', origin.origin], { env: integrationEnv });
-    const restart = async () => {
-      await exec('docker', ['restart', name], { timeout: 60000 });
-      await ready(origin.origin);
-    };
-    const featureCaptures = capture ? join(capture, 'next-recruiting') : null;
-    await checkNextRecruiting(browser, context, origin.origin, password, featureCaptures, db, restart);
     await context.close();
+
+    const unconfiguredOrigin = new URL(origin);
+    unconfiguredOrigin.port = String(Number(origin.port || 80) + 3);
+    const unconfiguredName = name + '-unconfigured';
+    await start(unconfiguredName, unconfiguredOrigin.origin, databaseUrl);
+    const unconfiguredAdmin = await signIn(browser, unconfiguredOrigin.origin, 'admin@morrow.test', password, { width: 1500, height: 1000 });
+    const featureCaptures = capture ? join(capture, 'next-recruiting') : null;
+    await checkNextRecruiting(browser, unconfiguredAdmin, unconfiguredOrigin.origin, password, featureCaptures, db, async () => {
+      await exec('docker', ['restart', unconfiguredName], { timeout: 60000 });
+      await ready(unconfiguredOrigin.origin);
+    });
+    await unconfiguredAdmin.close();
 
     const emailOrigin = new URL(origin);
     emailOrigin.port = String(Number(origin.port || 80) + 2);
@@ -273,17 +280,19 @@ function applicationFields(email) {
 
 async function checkApplicationVerification(browser, origin, db, mailbox) {
   const unverified = await browser.newContext();
+  const anotherBrowser = await browser.newContext();
   const owner = await browser.newContext();
   const headers = { origin };
-  const post = (client, multipart) => client.request.post(`${origin}/api/careers/${JOB}/applications`, { headers, multipart });
+  const path = (jobId) => `${origin}/api/careers/${jobId}/applications`;
+  const post = (client, multipart, jobId = JOB) => client.request.post(path(jobId), { headers, multipart });
   const existing = 'alex@candidate.test';
   const fresh = `independent-${randomUUID()}@candidate.test`;
   const rows = async () => ({
     candidates: (await db.query('SELECT id, name, email FROM candidate WHERE email = ANY($1) ORDER BY id', [[existing, fresh]])).rows,
-    applications: (await db.query('SELECT id, candidate_id, applicant_name, applicant_email FROM application WHERE applicant_email = ANY($1) ORDER BY id', [[existing, fresh]])).rows,
+    applications: (await db.query('SELECT id, job_id, candidate_id, applicant_name, applicant_email FROM application WHERE applicant_email = ANY($1) ORDER BY id', [[existing, fresh]])).rows,
   });
   try {
-    for (const client of [unverified, owner]) {
+    for (const client of [unverified, anotherBrowser, owner]) {
       assert.equal((await client.request.post(origin + '/api/application-client', { headers })).status(), 200);
     }
     const before = await rows();
@@ -294,25 +303,41 @@ async function checkApplicationVerification(browser, origin, db, mailbox) {
     assert.deepEqual(await rows(), before, 'A challenge creates no candidate or application and does not alter existing rows');
 
     const fields = applicationFields(fresh);
-    const otherBrowserCode = await mailbox.code(fresh);
-    assert.equal((await post(owner, { ...fields, verificationCode: otherBrowserCode })).status(), 400);
-    assert.deepEqual(await rows(), before);
-
-    for (let i = 0; i < 4; i++) {
-      const result = await post(unverified, applicationFields(`limit-${randomUUID()}@candidate.test`));
-      assert.equal(result.status(), i < 3 ? 202 : 429);
+    // The first browser has sent two messages, one to each recipient.
+    for (let i = 0; i < 3; i++) {
+      assert.equal((await post(unverified, fields)).status(), 202);
     }
-    assert.equal((await post(owner, fields)).status(), 202);
-    const ownerCode = await mailbox.code(fresh);
-    assert.notEqual(ownerCode, otherBrowserCode);
-    assert.equal((await post(owner, { ...fields, verificationCode: ownerCode })).status(), 201);
+    assert.equal((await post(unverified, applicationFields(`limit-${randomUUID()}@candidate.test`))).status(), 429,
+      'The browser budget applies across recipients');
+    assert.equal((await post(anotherBrowser, fields)).status(), 202);
+    const deliveredCode = await mailbox.code(fresh);
+    assert.equal((await post(owner, fields, OTHER_JOB)).status(), 429,
+      'The recipient budget applies across browsers and openings');
+    const wrongRecipientCode = await mailbox.code(existing);
+    assert.equal((await post(owner, { ...fields, verificationCode: wrongRecipientCode }, OTHER_JOB)).status(), 400);
+    assert.deepEqual(await rows(), before, 'Mail requests and a different recipient’s proof leave recruiting rows unchanged');
+
+    const page = await owner.newPage();
+    await page.goto(`${origin}/careers/${OTHER_JOB}`);
+    await page.getByLabel('Full name', { exact: true }).fill(fields.fullName);
+    await page.getByLabel('Email address', { exact: true }).fill(fresh);
+    await page.getByLabel('Resume', { exact: true }).setInputFiles(fields.resume);
+    await page.getByRole('button', { name: 'Use an existing code' }).click();
+    await page.getByLabel('Email verification code').fill(deliveredCode);
+    const [applied] = await Promise.all([
+      page.waitForResponse(response => response.url() === path(OTHER_JOB) && response.request().method() === 'POST'),
+      page.getByRole('button', { name: 'Submit application' }).click(),
+    ]);
+    assert.equal(applied.status(), 201, 'The mailbox owner can use a delivered code while mail is throttled');
+    const { applicationId } = await applied.json();
+    await page.getByRole('heading', { name: 'Application received' }).waitFor();
     const after = await rows();
     const candidate = after.candidates.find(row => row.email === fresh);
     assert.ok(candidate);
-    assert.equal(after.applications.find(row => row.applicant_email === fresh)?.candidate_id, candidate.id);
+    const created = after.applications.filter(row => row.applicant_email === fresh);
+    assert.deepEqual(created.map(row => [row.id, row.job_id, row.candidate_id]), [[applicationId, OTHER_JOB, candidate.id]]);
   } finally {
-    await unverified.close();
-    await owner.close();
+    await Promise.all([unverified, anotherBrowser, owner].map(client => client.close()));
   }
 }
 
