@@ -2,12 +2,12 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { Client } from 'pg';
 import { makePdf } from './fixtures/resume.mjs';
+import { openEmailFixture, submitFixtureApplication } from './fixtures/email.mjs';
 
-const origin = process.argv[2];
+const origin = process.argv[2] ?? 'http://localhost:3000';
 const connectionString = process.env.DATABASE_URL;
 const adminEmail = process.env.PHASE2_ADMIN_EMAIL;
 const adminPassword = process.env.PHASE2_ADMIN_PASSWORD;
-assert.ok(origin, 'Pass the local app origin, for example http://localhost:3000');
 assert.ok(connectionString, 'DATABASE_URL is required');
 assert.ok(adminEmail && adminPassword, 'Set PHASE2_ADMIN_EMAIL and PHASE2_ADMIN_PASSWORD to an existing local Admin account');
 const originUrl = new URL(origin);
@@ -17,6 +17,7 @@ assert.ok(['localhost', '127.0.0.1', '::1'].includes(databaseUrl.hostname), 'Thi
 assert.equal(connectionString, process.env.NEANDER_TEMPLATE_TEST_DATABASE_URL, 'Use only the explicitly selected disposable test database');
 
 const database = new Client({ connectionString });
+const mailbox = await openEmailFixture({ container: process.env.MORROW_PHASE_MAIL_CONTAINER, reuse: true });
 const suffix = randomUUID();
 const password = `PhaseTwo!${suffix}`;
 const prefix = `phase2-${suffix}`;
@@ -28,28 +29,22 @@ const accounts = [
 ];
 const testEmails = accounts.map((account) => account.email);
 const jobTitles = [`${prefix} Platform Engineer`, `${prefix} Product Designer`];
-const candidateEmails = [`${prefix}-candidate@example.invalid`, `${prefix}-returning@example.invalid`];
+const candidateEmails = [`${prefix}-candidate@candidate.test`, `${prefix}-returning@candidate.test`];
 const jobIds = [];
 const applicationIds = [];
 let adminUserId;
 let connected = false;
 
-async function call(path, { method = 'GET', body, cookie, formData, redirect = 'follow', clientIp } = {}) {
+async function call(path, { method = 'GET', body, cookie, redirect = 'follow', clientIp } = {}) {
   const headers = { origin };
   if (clientIp) headers['x-forwarded-for'] = clientIp;
   if (cookie) headers.cookie = cookie;
   if (body) headers['content-type'] = 'application/json';
-  if (formData) {
-    const identity = await fetch(new URL('/api/application-client', origin), { method: 'POST', headers: { origin } });
-    assert.equal(identity.status, 200);
-    headers.cookie = identity.headers.getSetCookie().map(value => value.split(';', 1)[0]).join('; ');
-  }
   const response = await fetch(new URL(path, origin), {
     method,
     redirect,
     headers,
     ...(body ? { body: JSON.stringify(body) } : {}),
-    ...(formData ? { body: formData } : {}),
   });
   const json = await response.json().catch(() => ({}));
   return { response, json };
@@ -91,7 +86,7 @@ async function changeStatus(cookie, jobId, action) {
 }
 
 async function apply(jobId, email, fileBytes) {
-  return call(`/api/careers/${jobId}/applications`, { method: 'POST', formData: applicationForm(email, fileBytes) });
+  return submitFixtureApplication(origin, jobId, applicationForm(email, fileBytes), mailbox);
 }
 
 try {
@@ -220,6 +215,7 @@ try {
   assert.equal((await call('/api/audit', { cookie: recruiter.cookie })).response.status, 403);
   console.log('Phase 2 local integration passed: job permissions and lifecycle, public visibility, PDF validation and duplicate prevention, workspace-scoped application/resume access, reopen retention, and Admin audit activity.');
 } finally {
+  await mailbox.close();
   if (connected) {
     try {
       await database.query('BEGIN');

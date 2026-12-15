@@ -1,3 +1,4 @@
+import { createHmac, randomUUID } from "node:crypto";
 import { and, eq, or, sql } from "drizzle-orm";
 import { getDb } from "../../../../../server/db";
 import { validEmail } from "../../../../../server/policy";
@@ -5,8 +6,10 @@ import { candidateProfileName, isUuid, normalizeApplicantEmail, validWebUrl } fr
 import { MAX_RESUME_BYTES, validateResumeBytes } from "../../../../../server/resume-validation";
 import { applicationStageHistory, applications, auditEvents, candidates, jobs, workspaces } from "../../../../../server/schema";
 import { sameOrigin } from "../../../../../server/http";
-import { consumeApplicationAttempt, consumeApplicationSubmission } from "../../../../../server/application-rate-limit";
-import { createApplicationPost } from "../../../../../server/application-form-data";
+import { consumeApplicationAttempt, consumeApplicationSubmission, consumeRecruitingRequest } from "../../../../../server/application-rate-limit";
+import { applicationRateLimitResponse, createApplicationPost } from "../../../../../server/application-form-data";
+import { issueApplicationEmailCode, verifyApplicationEmailCode } from "../../../../../server/application-email-code";
+import { emailConfig, sendManagedEmail } from "../../../../../server/rejection-provider";
 
 const response = (error: string, status: number) => Response.json({ error }, { status });
 const resumeError = (error: string) => Response.json({ error, field: "resume" }, { status: 400 });
@@ -44,7 +47,8 @@ async function validateApplication(form: FormData) {
   const fileBytes = Buffer.from(await file.arrayBuffer());
   const validation = validateResumeBytes(fileBytes);
   if (!validation.ok) return resumeError(validation.error);
-  return { fullName, email, phone, portfolioUrl, coverNote, fileBytes, resumeName: file.name, resumeType: validation.type };
+  const verificationCode = String(form.get("verificationCode") ?? "").trim();
+  return { fullName, email, phone, portfolioUrl, coverNote, fileBytes, resumeName: file.name, resumeType: validation.type, verificationCode };
 }
 
 async function saveApplication(
@@ -112,5 +116,31 @@ export const POST = createApplicationPost({
   getClientSecret: () => process.env.BETTER_AUTH_SECRET ?? "",
   limiter: { consumeApplicationAttempt, consumeApplicationSubmission },
   validate: validateApplication,
+  async verify({ jobId }, { email, verificationCode }, clientKey, secret) {
+    const scope = { jobId, email, clientKey };
+    if (verificationCode) {
+      if (verifyApplicationEmailCode(secret, scope, verificationCode)) return;
+      return response("Enter the verification code for this application or request a new one.", 400);
+    }
+
+    const config = emailConfig();
+    if (!config) return response("Email verification is temporarily unavailable. Please try again.", 503);
+
+    // Separate browser and recipient budgets leave unrelated applicants able to apply.
+    for (const [kind, value] of [["browser", clientKey], ["recipient", email]]) {
+      const key = createHmac("sha256", secret).update(`application-email-mail:v1:${kind}:${value}`).digest("hex");
+      const limit = await consumeRecruitingRequest(key, 5, 10 * 60_000);
+      if (!limit.accepted) return applicationRateLimitResponse(limit.retryAfterSeconds);
+    }
+
+    const code = issueApplicationEmailCode(secret, scope);
+    const sent = await sendManagedEmail(config, {
+      sender: config.from, recipient: email, subject: "Verify your application email",
+      body: `Enter this code in your application form: ${code}\n\nThe code expires in 15 minutes. If you did not request it, you can ignore this email.`,
+      htmlBody: null,
+    }, { Name: "MorrowApplicationVerification", Value: randomUUID() });
+    if (sent.status !== "accepted") return response("Email verification is temporarily unavailable. Please try again.", 503);
+    return Response.json({ verificationRequired: true }, { status: 202, headers: { "Cache-Control": "no-store" } });
+  },
   save: saveApplication,
 });

@@ -27,6 +27,12 @@ const definiteRefusal = new Set([
 export async function sendRejectionEmail(config: EmailConfig, id: string, message: {
   recipient: string; sender: string; subject: string; body: string; htmlBody: string | null;
 }): Promise<DispatchResult> {
+  return sendManagedEmail(config, message, { Name: "MorrowRejectionId", Value: id });
+}
+
+export async function sendManagedEmail(config: EmailConfig, message: {
+  recipient: string; sender: string; subject: string; body: string; htmlBody: string | null;
+}, tag: { Name: string; Value: string }): Promise<DispatchResult> {
   // SES has no idempotency key. The database claim owns replay protection.
   const client = new SESv2Client({
     region: config.region, maxAttempts: 1,
@@ -46,7 +52,7 @@ export async function sendRejectionEmail(config: EmailConfig, id: string, messag
           ...(message.htmlBody === null ? {} : { Html: { Data: message.htmlBody, Charset: "UTF-8" } }),
         },
       } },
-      EmailTags: [{ Name: "MorrowRejectionId", Value: id }],
+      EmailTags: [tag],
     }), { abortSignal: AbortSignal.timeout(8000) });
     if (result.MessageId && result.MessageId.length <= 255) {
       return { status: "accepted", id: result.MessageId, reason: null };

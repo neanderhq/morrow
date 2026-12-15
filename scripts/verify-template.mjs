@@ -12,7 +12,8 @@ import pg from 'pg';
 import { makePdf, makeDocx } from './fixtures/resume.mjs';
 import { checkBrowserJourneys } from './check-browser-journeys.mjs';
 import { checkNextRecruiting } from './check-next-recruiting.mjs';
-import { checkRejectionDelivery, controlledEmailProvider, fixtureConfigurationSet, fixturePort, fixtureSender } from './check-rejection-delivery.mjs';
+import { checkRejectionDelivery } from './check-rejection-delivery.mjs';
+import { fixturePort, fixtureSettings, openEmailFixture } from './fixtures/email.mjs';
 
 import { startAuthEmulator } from "./test-native-auth.mjs";
 import { checkCompanyFirstUse } from "./check-company-first-use.mjs";
@@ -63,7 +64,8 @@ async function main() {
     emulator = await startAuthEmulator();
     await db.connect(); connected = true;
     await seed();
-    await start(name, origin.origin, databaseUrl);
+    await start(name, origin.origin, databaseUrl, fixtureSettings(fixturePort));
+    const mailbox = await openEmailFixture({ container: name });
     const snapshot = (await db.query('SELECT id,title,state FROM job ORDER BY id')).rows;
     assert.equal(snapshot.length, 3);
     const hashes = (await db.query('SELECT id,password FROM account ORDER BY id')).rows;
@@ -162,28 +164,36 @@ async function main() {
       headers: { origin: origin.origin },
       data: { ...job, title: editedTitle, interviewerIds: ['morrow-demo-interviewer'] },
     }));
-    // Real uploads; fresh browser identity for this independent applicant fixture.
-    await json(await anonymous.request.post(`${origin.origin}/api/application-client`, { headers: { origin: origin.origin } }));
-    const uploaded = [];
-    for (const [extension, bytes, mimeType] of [['pdf', makePdf(), 'application/pdf'], ['docx', makeDocx(), 'application/vnd.openxmlformats-officedocument.wordprocessingml.document']]) {
-      const email = `smoke-${randomUUID()}@candidate.test`;
-      const fields = { fullName: 'Fictional Upload Candidate', email, resume: { name: `sample.${extension}`, mimeType, buffer: bytes } };
-      const applied = await json(await anonymous.request.post(`${origin.origin}/api/careers/${JOB}/applications`, { headers: { origin: origin.origin }, multipart: fields }), 201);
-      uploaded.push(applied.applicationId);
-      assert.equal((await anonymous.request.post(`${origin.origin}/api/careers/${JOB}/applications`, { headers: { origin: origin.origin }, multipart: fields })).status(), 409);
-      const saved = await context.request.get(`${origin.origin}/api/applications/${applied.applicationId}/resume`);
-      assert.equal(saved.status(), 200); assert.deepEqual(await saved.body(), bytes);
-    }
-    // The retained cookie limit must still reject the sixth valid submission attempt.
-    const throttled = await anonymous.request.post(`${origin.origin}/api/careers/${JOB}/applications`, {
-      headers: { origin: origin.origin }, multipart: { fullName: 'Throttled Fixture', email: `throttled-${randomUUID()}@candidate.test`, resume: { name: 'sample.pdf', mimeType: 'application/pdf', buffer: makePdf() } },
+    await checkApplicationVerification(browser, origin.origin, db, mailbox);
+    const uploadClient = await browser.newContext();
+    const upload = (multipart) => uploadClient.request.post(`${origin.origin}/api/careers/${JOB}/applications`, {
+      headers: { origin: origin.origin }, multipart,
     });
-    // Four attempts above (two duplicates count), fifth accepted, sixth must be 429.
-    const fifth = await json(throttled, 201); uploaded.push(fifth.applicationId);
-    assert.equal((await anonymous.request.post(`${origin.origin}/api/careers/${JOB}/applications`, {
-      headers: { origin: origin.origin }, multipart: { fullName: 'Throttled Fixture', email: `blocked-${randomUUID()}@candidate.test`, resume: { name: 'sample.pdf', mimeType: 'application/pdf', buffer: makePdf() } },
-    })).status(), 429);
+    await json(await uploadClient.request.post(`${origin.origin}/api/application-client`, { headers: { origin: origin.origin } }));
+    const uploaded = [];
+    try {
+      for (const [extension, bytes, mimeType] of [['pdf', makePdf(), 'application/pdf'], ['docx', makeDocx(), 'application/vnd.openxmlformats-officedocument.wordprocessingml.document']]) {
+        const email = `smoke-${randomUUID()}@candidate.test`;
+        const fields = { fullName: 'Fictional Upload Candidate', email, resume: { name: `sample.${extension}`, mimeType, buffer: bytes } };
+        assert.equal((await upload(fields)).status(), 202);
+        fields.verificationCode = await mailbox.code(email);
+        const applied = await json(await upload(fields), 201);
+        uploaded.push(applied.applicationId);
+        assert.equal((await upload(fields)).status(), 409);
+        const saved = await context.request.get(`${origin.origin}/api/applications/${applied.applicationId}/resume`);
+        assert.equal(saved.status(), 200); assert.deepEqual(await saved.body(), bytes);
+      }
+      // Four verified submissions above (two duplicates count). The fifth saves and the sixth is throttled.
+      const fields = applicationFields(`fifth-${randomUUID()}@candidate.test`);
+      assert.equal((await upload(fields)).status(), 202);
+      fields.verificationCode = await mailbox.code(fields.email);
+      uploaded.push((await json(await upload(fields), 201)).applicationId);
+      assert.equal((await upload(fields)).status(), 429);
+    } finally {
+      await uploadClient.close();
+    }
     await seed(); await exec('docker', ['restart', name], { timeout: 60000 }); await ready(origin.origin);
+    await openEmailFixture({ container: name });
     assert.equal((await json(await context.request.get(`${origin.origin}/api/jobs`))).jobs.find(item => item.id === JOB).title, editedTitle);
     for (const id of uploaded) assert.equal((await context.request.get(`${origin.origin}/api/applications/${id}`)).status(), 200);
     // Prove authentication throttling still applies to one client. Independent
@@ -196,11 +206,11 @@ async function main() {
       });
       assert.equal(limited.status(), attempt < 3 ? 401 : 429);
     }
-    await checkBrowserJourneys(browser, context, origin.origin, JOB);
+    await checkBrowserJourneys(browser, context, origin.origin, JOB, mailbox);
     await anonymous.close();
-    const integrationEnv = { ...process.env, PHASE2_ADMIN_EMAIL: 'admin@morrow.test', PHASE2_ADMIN_PASSWORD: password, PHASE3_ADMIN_EMAIL: 'admin@morrow.test', PHASE3_ADMIN_PASSWORD: password };
-    await run(process.execPath, ['scripts/check-phase2.mjs', origin.origin], { env: integrationEnv });
-    await run(process.execPath, ['scripts/check-phase3.mjs', origin.origin], { env: integrationEnv });
+    const integrationEnv = { ...process.env, MORROW_PHASE_MAIL_CONTAINER: name, PHASE2_ADMIN_EMAIL: 'admin@morrow.test', PHASE2_ADMIN_PASSWORD: password, PHASE3_ADMIN_EMAIL: 'admin@morrow.test', PHASE3_ADMIN_PASSWORD: password };
+    await run('pnpm', ['test:phase2', origin.origin], { env: integrationEnv });
+    await run('pnpm', ['test:phase3', origin.origin], { env: integrationEnv });
     const restart = async () => {
       await exec('docker', ['restart', name], { timeout: 60000 });
       await ready(origin.origin);
@@ -212,25 +222,9 @@ async function main() {
     const emailOrigin = new URL(origin);
     emailOrigin.port = String(Number(origin.port || 80) + 2);
     const emailName = name + '-email';
-    const fixtureEndpoint = 'http://127.0.0.1:' + fixturePort;
-    const fixtureEnv = [
-      'MORROW_TEST_EMAIL_ENDPOINT=' + fixtureEndpoint,
-      'AWS_SES_CONFIGURATION_SET=' + fixtureConfigurationSet,
-      'AWS_REGION=us-east-1', 'NEANDER_EMAIL_FROM=' + fixtureSender, '',
-    ].join('\n');
-    await start(emailName, emailOrigin.origin, databaseUrl, fixtureEnv);
-    await exec('docker', ['exec', '-d', emailName, 'node', '-e', ...controlledEmailProvider]);
-    const providerAttempts = async () => {
-      const { stdout } = await exec('docker', ['exec', emailName, 'node', '-e',
-        'fetch(process.argv[1]).then(r => r.text()).then(console.log)', fixtureEndpoint + '/stats']);
-      return JSON.parse(stdout);
-    };
-    for (let i = 0; i < 20; i++) {
-      try { await providerAttempts(); break; } catch (error) {
-        if (i === 19) throw error;
-        await delay(250);
-      }
-    }
+    const rejectionPort = fixturePort + 1;
+    await start(emailName, emailOrigin.origin, databaseUrl, fixtureSettings(rejectionPort));
+    const { attempts: providerAttempts } = await openEmailFixture({ container: emailName, port: rejectionPort });
     await checkRejectionDelivery(browser, emailOrigin.origin, password, featureCaptures, providerAttempts, async () => {
       await exec('docker', ['restart', emailName], { timeout: 60000 });
       await ready(emailOrigin.origin);
@@ -244,7 +238,11 @@ async function main() {
       await db.query(`CREATE DATABASE "${bootstrapName}"`);
       const env = { ...process.env, ...emulator.environment, DATABASE_URL: bootstrapUrl.href, NEANDER_TEMPLATE_TEST_DATABASE_URL: bootstrapUrl.href };
       await run(process.execPath, ['.neander/migrate.mjs'], { env });
-      await start(`${name}-bootstrap`, bootstrapOrigin.origin, bootstrapUrl.href, `NEANDER_AUTH_FIRST_PUBLISHER_URL=${publisher.containerUrl}\n`);
+      const bootstrapContainer = `${name}-bootstrap`;
+      const bootstrapPort = fixturePort + 2;
+      await start(bootstrapContainer, bootstrapOrigin.origin, bootstrapUrl.href,
+        `NEANDER_AUTH_FIRST_PUBLISHER_URL=${publisher.containerUrl}\n` + fixtureSettings(bootstrapPort));
+      const bootstrapMailbox = await openEmailFixture({ container: bootstrapContainer, port: bootstrapPort });
       const httpEmail = `phase-admin-${randomUUID()}@example.invalid`;
       publisher.setEmail(httpEmail);
       await run(process.execPath, ['scripts/check-phase1.mjs', bootstrapOrigin.origin], { env: { ...env, MORROW_TEST_PUBLISHER_EMAIL: httpEmail } });
@@ -254,7 +252,7 @@ async function main() {
       await checkCompanyFirstUse(browser, bootstrapOrigin.origin, null, async () => {
         await exec('docker', ['restart', `${name}-bootstrap`], { timeout: 60000 });
         await ready(bootstrapOrigin.origin);
-      }, browserEmail);
+      }, browserEmail, bootstrapMailbox);
     } finally {
       await publisher.close();
       await exec('docker', ['rm', '--force', `${name}-bootstrap`], { timeout: 30000 }).catch(() => {});
@@ -269,4 +267,53 @@ async function main() {
     await rm(directory, { recursive: true, force: true });
   }
 }
+function applicationFields(email) {
+  return { fullName: 'Fictional Upload Candidate', email, resume: { name: 'sample.pdf', mimeType: 'application/pdf', buffer: makePdf() } };
+}
+
+async function checkApplicationVerification(browser, origin, db, mailbox) {
+  const unverified = await browser.newContext();
+  const owner = await browser.newContext();
+  const headers = { origin };
+  const post = (client, multipart) => client.request.post(`${origin}/api/careers/${JOB}/applications`, { headers, multipart });
+  const existing = 'alex@candidate.test';
+  const fresh = `independent-${randomUUID()}@candidate.test`;
+  const rows = async () => ({
+    candidates: (await db.query('SELECT id, name, email FROM candidate WHERE email = ANY($1) ORDER BY id', [[existing, fresh]])).rows,
+    applications: (await db.query('SELECT id, candidate_id, applicant_name, applicant_email FROM application WHERE applicant_email = ANY($1) ORDER BY id', [[existing, fresh]])).rows,
+  });
+  try {
+    for (const client of [unverified, owner]) {
+      assert.equal((await client.request.post(origin + '/api/application-client', { headers })).status(), 200);
+    }
+    const before = await rows();
+    assert.ok(before.applications.some(row => row.id === APPLICATION && row.applicant_email === existing));
+    const challenges = await Promise.all([existing, fresh].map(email => post(unverified, applicationFields(email))));
+    for (const challenge of challenges) assert.equal(challenge.status(), 202);
+    assert.deepEqual(await challenges[0].json(), await challenges[1].json());
+    assert.deepEqual(await rows(), before, 'A challenge creates no candidate or application and does not alter existing rows');
+
+    const fields = applicationFields(fresh);
+    const otherBrowserCode = await mailbox.code(fresh);
+    assert.equal((await post(owner, { ...fields, verificationCode: otherBrowserCode })).status(), 400);
+    assert.deepEqual(await rows(), before);
+
+    for (let i = 0; i < 4; i++) {
+      const result = await post(unverified, applicationFields(`limit-${randomUUID()}@candidate.test`));
+      assert.equal(result.status(), i < 3 ? 202 : 429);
+    }
+    assert.equal((await post(owner, fields)).status(), 202);
+    const ownerCode = await mailbox.code(fresh);
+    assert.notEqual(ownerCode, otherBrowserCode);
+    assert.equal((await post(owner, { ...fields, verificationCode: ownerCode })).status(), 201);
+    const after = await rows();
+    const candidate = after.candidates.find(row => row.email === fresh);
+    assert.ok(candidate);
+    assert.equal(after.applications.find(row => row.applicant_email === fresh)?.candidate_id, candidate.id);
+  } finally {
+    await unverified.close();
+    await owner.close();
+  }
+}
+
 main().catch(error => { console.error(error); process.exitCode = 1; });

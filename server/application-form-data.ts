@@ -19,25 +19,30 @@ export function createApplicationPost<Job, Submission>({
   getClientSecret,
   limiter,
   validate,
+  verify,
   save,
 }: {
   loadJob: (request: Request, context: ApplicationContext) => Promise<Job | Response>;
   getClientSecret: () => string;
   limiter: ApplicationLimiter;
   validate: (form: FormData) => Promise<Submission | Response>;
+  verify: (job: Job, submission: Submission, clientKey: string, secret: string) => Promise<Response | undefined>;
   save: (job: Job, submission: Submission) => Promise<Response>;
 }) {
   return async (request: Request, context: ApplicationContext) => {
     const job = await loadJob(request, context);
     if (job instanceof Response) return job;
 
-    const clientKey = applicationSubmissionClientKey(request.headers, getClientSecret());
+    const secret = getClientSecret();
+    const clientKey = applicationSubmissionClientKey(request.headers, secret);
     if (!clientKey) return Response.json({ error: "Please refresh the application form and try again." }, { status: 403 });
 
     const form = await readApplicationForm(request, () => limiter.consumeApplicationAttempt(clientKey));
     if (form instanceof Response) return form;
     const submission = await validate(form);
     if (submission instanceof Response) return submission;
+    const verification = await verify(job, submission, clientKey, secret);
+    if (verification) return verification;
 
     const limit = await limiter.consumeApplicationSubmission(clientKey);
     if (!limit.accepted) return applicationRateLimitResponse(limit.retryAfterSeconds);

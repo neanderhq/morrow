@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { makePdf } from './fixtures/resume.mjs';
 
-export async function checkBrowserJourneys(browser, admin, origin, jobId) {
+export async function checkBrowserJourneys(browser, admin, origin, jobId, mailbox) {
   const fixture = randomUUID().slice(0, 8);
   const longName = 'Fictional ' + 'LongName'.repeat(10);
   const longEmail = 'fixture-' + 'manager'.repeat(6) + fixture + '@morrow.test';
@@ -111,7 +111,7 @@ export async function checkBrowserJourneys(browser, admin, origin, jobId) {
     await emailField.fill(email);
     const resume = applicant.getByLabel('Resume', { exact: true });
     await resume.setInputFiles({ name: 'invalid.pdf', mimeType: 'application/pdf', buffer: Buffer.from('Not a PDF') });
-    const submit = applicant.getByRole('button', { name: 'Submit application' });
+    const submit = applicant.getByRole('button', { name: 'Send verification code' });
     await submit.press('Enter');
     await applicant.getByRole('alert').filter({ hasText: /valid PDF or DOCX/ }).waitFor();
     await applicant.waitForFunction(() => document.activeElement?.id === 'resume');
@@ -131,6 +131,10 @@ export async function checkBrowserJourneys(browser, admin, origin, jobId) {
     assert.equal(await emailField.inputValue(), email);
     await resume.setInputFiles({ name: 'sample.pdf', mimeType: 'application/pdf', buffer: makePdf() });
     await submit.press('Enter');
+    const code = applicant.getByLabel('Email verification code');
+    await code.waitFor();
+    await code.fill(await mailbox.code(email));
+    await applicant.getByRole('button', { name: 'Submit application' }).press('Enter');
     await applicant.getByRole('heading', { name: 'Application received' }).waitFor();
     await applicant.reload();
     await applicant.getByRole('heading', { name: 'Application received' }).waitFor();

@@ -41,6 +41,17 @@ resumes or provider keys. `.github/workflows/check.yml` is the executable setup.
 Original API suites remain in `scripts/check-phase*.mjs`. Their fixtures may
 create/delete their own disposable records; bootstrap requires an empty database.
 Follow each script's local-database checks. Never run against customer projects.
+For standalone `pnpm test:phase2` and `pnpm test:phase3`, start the local app
+with these synthetic settings. Each command starts its own loopback SES fixture
+on port 9183 for the duration of the test.
+
+```dotenv
+MORROW_TEST_EMAIL_ENDPOINT=http://127.0.0.1:9183
+AWS_SES_CONFIGURATION_SET=morrow-fixture
+AWS_REGION=us-east-1
+NEANDER_EMAIL_FROM=recruiting@morrow.test
+```
+
 Reports/screenshots belong in ignored `.cache/` unless sanitized, reviewed and
 intentionally committed as gallery assets.
 
