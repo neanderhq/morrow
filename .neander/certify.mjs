@@ -80,6 +80,8 @@ try {
     method: 'POST', cookie: session, body: {
       title: 'Fictional Morrow engineer', location: 'Remote', employmentType: 'full_time',
       remote: true, description: 'A fictional job to verify new-workspace publishing and application review.',
+      // The jobs API requires the interviewer list, as the job form sends it; a new workspace has none.
+      interviewerIds: [],
     },
   })).json();
   assert.ok(opening.id);
