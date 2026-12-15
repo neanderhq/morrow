@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import test from "node:test";
 import { applicationStageBadgeLabel, formatStableDateTime } from "../server/application-display.ts";
+import { issueApplicationEmailCode, verifyApplicationEmailCode } from "../server/application-email-code.ts";
 import { dashboardContent } from "../server/dashboard-content.ts";
 import { resetCompletionFeedback } from "../server/reset-feedback.ts";
 import { canManageStaff, isHiringManagerAssignment, requiresHiringManagerReassignment } from "../server/policy.ts";
@@ -194,7 +195,17 @@ test("invalid application bodies use the attempt budget and exhausted clients ca
   assert.equal(body?.locked, false);
 });
 
-test("the application route separates invalid attempts from the five-submission quota", async () => {
+test("application email proof is scoped to the recipient and expires", () => {
+  const secret = "application-email-fixture-secret";
+  const email = "applicant@example.test";
+  const now = 1_800_000_000_000;
+  const code = issueApplicationEmailCode(secret, email, now);
+  assert.equal(verifyApplicationEmailCode(secret, email, code, now + 1), true);
+  assert.equal(verifyApplicationEmailCode(secret, "another@example.test", code, now), false);
+  assert.equal(verifyApplicationEmailCode(secret, email, code, now + 15 * 60_000), false);
+});
+
+test("the application route separates invalid and unverified attempts from the five-submission quota", async () => {
   const secret = "route-regression-test";
   const headers = new Headers({ cookie: `${APPLICATION_CLIENT_ID_COOKIE}=${issueApplicationClientIdentity(secret)}` });
   const clientKey = applicationSubmissionClientKey(headers, secret);
@@ -221,6 +232,7 @@ test("the application route separates invalid attempts from the five-submission 
       if (typeof fullName !== "string") return new Response(null, { status: 400 });
       return { fullName };
     },
+    verify: async (_job, { fullName }) => fullName === "Needs Verification" ? new Response(null, { status: 202 }) : undefined,
     save: async () => {
       saves += 1;
       return new Response(null, { status: 201 });
@@ -239,9 +251,12 @@ test("the application route separates invalid attempts from the five-submission 
   assert.equal((await post(request("invalid form"), context)).status, 400);
   const incomplete = new FormData();
   incomplete.set("email", "casey@example.com");
-  for (let index = 1; index < invalidAttempts; index += 1) {
+  for (let index = 1; index < invalidAttempts - 1; index += 1) {
     assert.equal((await post(request(incomplete), context)).status, 400);
   }
+  const unverified = new FormData();
+  unverified.set("fullName", "Needs Verification");
+  assert.equal((await post(request(unverified), context)).status, 202);
   assert.equal(validations, invalidAttempts - 1);
   assert.equal(saves, 0);
   assert.equal(counters.has(clientKey), false);

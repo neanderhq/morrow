@@ -74,6 +74,7 @@ assert.equal(currentUser.role, 'admin');
 assert.ok(currentUser.id);
 
 let applicationId;
+let verificationMessageId;
 let messageId;
 try {
   const { job: opening } = await (await app('/api/jobs', 201, {
@@ -94,7 +95,27 @@ try {
   form.set('fullName', 'Fictional Morrow reviewer');
   form.set('email', inbox);
   form.set('resume', new Blob([makePdf()], { type: 'application/pdf' }), 'fictional-resume.pdf');
-  const posted = await app(`/api/careers/${opening.id}/applications`, 201, {
+  const applicationPath = `/api/careers/${opening.id}/applications`;
+  const previousMail = new Set((await mailbox('/messages'))['hydra:member'].map(message => message.id));
+  const challenge = await app(applicationPath, 202, { method: 'POST', cookie: applicant, body: form });
+  assert.deepEqual(await challenge.json(), { verificationRequired: true });
+  const verificationDeadline = Date.now() + 150_000;
+  while (!verificationMessageId && Date.now() < verificationDeadline) {
+    const message = (await mailbox('/messages'))['hydra:member'].find(item =>
+      item.subject === 'Verify your application email' && !previousMail.has(item.id));
+    if (message) {
+      const delivered = await mailbox(`/messages/${encodeURIComponent(message.id)}`);
+      assert.ok(delivered.to.some(item => item.address === inbox));
+      const code = /Enter this code in your application form: (\d{13}\.[A-Za-z0-9_-]{22})/.exec(delivered.text ?? '')?.[1];
+      assert.ok(code, 'The external inbox received an application verification code');
+      form.set('verificationCode', code);
+      verificationMessageId = message.id;
+    } else {
+      await pause(3_000);
+    }
+  }
+  assert.ok(verificationMessageId, 'Morrow delivers application verification to the disposable inbox');
+  const posted = await app(applicationPath, 201, {
     method: 'POST', cookie: applicant, body: form,
   });
   ({ applicationId } = await posted.json());
@@ -135,7 +156,7 @@ try {
 await writeFile(process.argv[2], JSON.stringify({
   auth: { status: 'passed', reference: `user:${currentUser.id}` },
   database: { status: 'passed', reference: `application:${applicationId}` },
-  email: { status: 'passed', reference: `message:${messageId}` },
+  email: { status: 'passed', reference: `message:${verificationMessageId}` },
 }));
 
 function makePdf() {

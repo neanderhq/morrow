@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { json, screen, signIn } from './check-next-recruiting.mjs';
+import { fixtureSender } from './fixtures/email.mjs';
 
 const APPLICATION = 'd1000000-0000-4000-8000-000000000001';
 const CANCEL = 'd1000000-0000-4000-8000-000000000002';
@@ -10,9 +11,6 @@ const FAIL = 'd1000000-0000-4000-8000-000000000003';
 const UNKNOWN = 'd1000000-0000-4000-8000-000000000004';
 const SIBLING = 'd1000000-0000-4000-8000-000000000005';
 
-export const fixturePort = 9183;
-export const fixtureSender = 'recruiting@morrow.test';
-export const fixtureConfigurationSet = 'morrow-fixture';
 const fixtureSubject = 'An update on your Morrow application';
 const fixtureBody = [
   'Hi Alex,',
@@ -25,36 +23,6 @@ const fixtureBody = [
 ].join('\n');
 const longBody = ('Références — 東京 😀 <a href="https://fictional.invalid">literal</a>\n\n'
   + '  <img src=x onerror="alert(1)"> & <script>alert(1)</script>\n' + 'unbroken'.repeat(630)).slice(0,5000);
-
-// Executed in the network namespace of the built app container, on loopback.
-export const controlledEmailProvider = [String.raw`
-const http = require('node:http');
-const attempts = [];
-const byRequest = new Map();
-http.createServer(async (req, res) => {
-  const send = (status, value, type) => {
-    res.writeHead(status, {'content-type': 'application/json', ...(type ? {'x-amzn-errortype': type} : {})});
-    res.end(JSON.stringify(value));
-  };
-  if (req.url === '/stats' && req.method === 'GET') return send(200, attempts);
-  if (req.method !== 'POST' || req.url !== '/v2/email/outbound-emails' || !req.headers.authorization?.includes('Credential=morrow-fixture-key/'))
-    return send(403, {message:'Invalid fixture authority'}, 'AccessDeniedException');
-  let raw = '';
-  for await (const part of req) raw += part;
-  const body = JSON.parse(raw);
-  const key = body.EmailTags?.find(tag => tag.Name === 'MorrowRejectionId')?.Value;
-  if (!key || body.FromEmailAddress !== process.argv[1] || body.ConfigurationSetName !== 'morrow-fixture' ||
-      !body.Destination.ToAddresses.every(x => /@candidate\.test$/.test(x)))
-    return send(400, {message:'Invalid fixture message'}, 'BadRequestException');
-  const previous = byRequest.get(key) || 0;
-  byRequest.set(key, previous + 1);
-  attempts.push({key, body});
-  if (body.Content.Simple.Subject.Data === 'Fixture definite failure' && !previous) return send(400, {message:'Fixture refusal'}, 'MessageRejected');
-  if (body.Content.Simple.Subject.Data === 'Fixture definite failure') await new Promise(resolve => setTimeout(resolve, 350));
-  if (body.Content.Simple.Subject.Data === 'Fixture uncertain outcome') return send(503, {message:'Fixture lost outcome'}, 'ServiceUnavailableException');
-  return send(200, {MessageId:'fixture-provider-' + key});
-}).listen(Number(process.argv[2]), '127.0.0.1');
-`, fixtureSender, String(fixturePort)];
 
 async function checkEmailAlternatives(browser, payload, subject, body, capture) {
   const content = payload.Content.Simple;
