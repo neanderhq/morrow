@@ -2,7 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { LogOut } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import { AccountAction } from "./family-account";
 
 export function LogoutButton() {
   const router = useRouter();
@@ -11,5 +11,5 @@ export function LogoutButton() {
     router.replace("/login");
     router.refresh();
   }
-  return <Button variant="ghost" size="sm" onClick={logout}><LogOut />Log out</Button>;
+  return <AccountAction onSelect={logout}><LogOut size={16} /> Log out</AccountAction>;
 }
