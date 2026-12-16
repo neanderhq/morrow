@@ -17,7 +17,7 @@ export default async function PrivateLayout({ children }: { children: ReactNode 
   return <div className="min-h-screen flex">
     <Sidebar brand={brand}>{destinations}</Sidebar>
     <main className="min-w-0 flex-1"><header data-ui="shell-header"><Drawer brand={brand}>{destinations}</Drawer><Location />
-        <Account name={member.name} detail={`${member.email} · ${member.workspaceName} · ${member.role}`}><LogoutButton /></Account>
+        <Account name={member.name} email={member.email} detail={[member.workspaceName, member.role]}><LogoutButton /></Account>
       </header><div className="mx-auto w-full max-w-6xl p-4 md:p-6">{children}</div></main>
   </div>;
 }

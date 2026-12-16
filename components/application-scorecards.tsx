@@ -111,7 +111,7 @@ export function ApplicationScorecards({ id }: { id: string }) {
         {data.interviewers.length === 0 && <p className="text-sm text-muted-foreground">Assign an active interviewer to the job first.</p>}
         {data.interviewers.map((person) => {
           const assigned = data.cards.some((card) => card.interviewerId === person.id);
-          return <label key={person.id} className="flex items-start gap-2 text-sm [overflow-wrap:anywhere]">
+          return <label key={person.id} className="flex min-h-11 items-start gap-2 text-sm [overflow-wrap:anywhere]">
             <input type="checkbox" className="mt-0.5" checked={assigned || selected.includes(person.id)}
               disabled={assigned || data.closed || busy}
               onChange={(event) => setSelected(event.target.checked ? [...selected, person.id] : selected.filter((id) => id !== person.id))} />

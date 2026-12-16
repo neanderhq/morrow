@@ -11,5 +11,5 @@ export function LogoutButton() {
     router.replace("/login");
     router.refresh();
   }
-  return <AccountAction onSelect={logout}><LogOut size={16} /> Log out</AccountAction>;
+  return <AccountAction onSelect={logout}><LogOut size={16} aria-hidden="true" /><span>Sign out</span></AccountAction>;
 }
