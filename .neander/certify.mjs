@@ -24,12 +24,20 @@ async function app(path, expected = 200, { method = 'GET', body, cookie } = {}) 
   return response;
 }
 
-async function mailbox(path) {
+async function mailRequest(path, expected, { method = 'GET', token, body } = {}) {
+  const headers = {};
+  if (token) headers.Authorization = `Bearer ${token}`;
+  if (body) headers['Content-Type'] = 'application/json';
   const response = await fetch(new URL(path, 'https://api.mail.tm'), {
-    headers: { Authorization: `Bearer ${mailToken}` }, redirect: 'error', signal: AbortSignal.timeout(15_000),
+    headers, method, body: JSON.stringify(body), redirect: 'error', signal: AbortSignal.timeout(15_000),
   });
-  assert.equal(response.status, 200, 'Read the disposable mailbox');
-  return response.json();
+  const resource = path.split('/')[1];
+  assert.equal(response.status, expected, `Disposable mail service ${method} /${resource}`);
+  return response;
+}
+
+async function mailbox(path, token = mailToken) {
+  return (await mailRequest(path, 200, { token })).json();
 }
 
 async function setupLink(seen) {
@@ -52,6 +60,64 @@ async function setupLink(seen) {
     await pause(3_000);
   }
   throw new Error('The verified publisher did not receive a sign-in link for this deployment');
+}
+
+async function newApplicationClient(clients) {
+  const response = await app('/api/application-client', 200, { method: 'POST' });
+  const cookie = cookies(response).split('; ').find(value => value.startsWith('application_client_identity='));
+  assert.ok(cookie && !clients.has(cookie), 'Each applicant session receives a distinct cookie');
+  clients.add(cookie);
+  return cookie;
+}
+
+function applicationForm(email) {
+  const form = new FormData();
+  form.set('fullName', 'Fictional Morrow applicant');
+  form.set('email', email);
+  form.set('resume', new Blob([makePdf()], { type: 'application/pdf' }), 'fictional-resume.pdf');
+  return form;
+}
+
+async function requestApplicationCode(path, cookie, body) {
+  const response = await app(path, 202, { method: 'POST', cookie, body });
+  assert.deepEqual(await response.json(), { verificationRequired: true });
+}
+
+async function applicationCode(address, token, seen = new Set()) {
+  const deadline = Date.now() + 150_000;
+  while (Date.now() < deadline) {
+    const message = (await mailbox('/messages', token))['hydra:member'].find(item =>
+      item.subject === 'Verify your application email' && !seen.has(item.id));
+    if (message) {
+      const delivered = await mailbox(`/messages/${encodeURIComponent(message.id)}`, token);
+      assert.ok(delivered.to.some(item => item.address === address), 'Verification mail reached the intended disposable inbox');
+      const code = /Enter this code in your application form: (\d{13}\.[A-Za-z0-9_-]{22})/.exec(delivered.text ?? '')?.[1];
+      assert.ok(code, 'The external inbox received an application verification code');
+      return { id: message.id, code };
+    }
+    await pause(3_000);
+  }
+  throw new Error('Morrow did not deliver application verification to the disposable inbox');
+}
+
+async function checkSharedNetworkApplicant(path, clients) {
+  const address = `morrow-${randomUUID()}@${inbox.split('@')[1]}`;
+  const body = { address, password: `Morrow-${randomUUID()}` };
+  const { id } = await (await mailRequest('/accounts', 201, { method: 'POST', body })).json();
+  assert.ok(id, 'The second disposable mailbox has an account ID');
+  const { token } = await (await mailRequest('/token', 200, { method: 'POST', body })).json();
+  assert.ok(token, 'The second disposable mailbox has a read token');
+  try {
+    // Both recipients use the same runner and published origin.
+    const cookie = await newApplicationClient(clients);
+    const form = applicationForm(address);
+    await requestApplicationCode(path, cookie, form);
+    form.set('verificationCode', (await applicationCode(address, token)).code);
+    const submitted = await app(path, 201, { method: 'POST', cookie, body: form });
+    assert.ok((await submitted.json()).applicationId, 'An unrelated applicant on the shared network can submit');
+  } finally {
+    await mailRequest(`/accounts/${encodeURIComponent(id)}`, 204, { method: 'DELETE', token });
+  }
 }
 
 const ready = await app('/ready');
@@ -89,32 +155,28 @@ try {
   await app(`/api/jobs/${opening.id}/status`, 200, { method: 'POST', cookie: session, body: { action: 'publish' } });
   const { jobs } = await (await app('/api/jobs', 200, { cookie: session })).json();
   assert.ok(jobs.some(job => job.id === opening.id && job.state === 'published'));
-  const applicant = cookies(await app('/api/application-client', 200, { method: 'POST' }));
-  assert.ok(applicant);
-  const form = new FormData();
-  form.set('fullName', 'Fictional Morrow reviewer');
-  form.set('email', inbox);
-  form.set('resume', new Blob([makePdf()], { type: 'application/pdf' }), 'fictional-resume.pdf');
   const applicationPath = `/api/careers/${opening.id}/applications`;
+  const clients = new Set();
+  const applicant = await newApplicationClient(clients);
+  const form = applicationForm(inbox);
   const previousMail = new Set((await mailbox('/messages'))['hydra:member'].map(message => message.id));
-  const challenge = await app(applicationPath, 202, { method: 'POST', cookie: applicant, body: form });
-  assert.deepEqual(await challenge.json(), { verificationRequired: true });
-  const verificationDeadline = Date.now() + 150_000;
-  while (!verificationMessageId && Date.now() < verificationDeadline) {
-    const message = (await mailbox('/messages'))['hydra:member'].find(item =>
-      item.subject === 'Verify your application email' && !previousMail.has(item.id));
-    if (message) {
-      const delivered = await mailbox(`/messages/${encodeURIComponent(message.id)}`);
-      assert.ok(delivered.to.some(item => item.address === inbox));
-      const code = /Enter this code in your application form: (\d{13}\.[A-Za-z0-9_-]{22})/.exec(delivered.text ?? '')?.[1];
-      assert.ok(code, 'The external inbox received an application verification code');
-      form.set('verificationCode', code);
-      verificationMessageId = message.id;
-    } else {
-      await pause(3_000);
-    }
+  await requestApplicationCode(applicationPath, applicant, form);
+  for (let accepted = 1; accepted < 5; accepted++) {
+    await requestApplicationCode(applicationPath, await newApplicationClient(clients), form);
   }
-  assert.ok(verificationMessageId, 'Morrow delivers application verification to the disposable inbox');
+  const limited = await app(applicationPath, 429, {
+    method: 'POST', cookie: await newApplicationClient(clients), body: form,
+  });
+  const retryAfter = Number(limited.headers.get('Retry-After'));
+  assert.ok(Number.isInteger(retryAfter) && retryAfter > 0 && retryAfter <= 600, 'Recipient throttle provides a retry interval within its ten-minute window');
+  console.log('PASS: The sixth application verification request for one recipient returns 429 across distinct client sessions.');
+
+  await checkSharedNetworkApplicant(applicationPath, clients);
+  console.log('PASS: A different recipient on the same runner network receives verification and submits an application with HTTP 201.');
+
+  const verification = await applicationCode(inbox, mailToken, previousMail);
+  verificationMessageId = verification.id;
+  form.set('verificationCode', verification.code);
   const posted = await app(applicationPath, 201, {
     method: 'POST', cookie: applicant, body: form,
   });

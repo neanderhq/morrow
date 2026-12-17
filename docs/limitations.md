@@ -28,11 +28,16 @@ password-recovery mechanism.
 
 ## Submissions and data
 
-The public application throttle uses a signed browser cookie. It limits repeated
-submissions with that cookie, but clients can obtain a new cookie and bypass it.
-It is not a robust per-person or trusted-IP abuse boundary. Evaluate abuse
-exposure before accepting real applicants; no new submission-cap service or proxy
-integration is included.
+Public applications require a code delivered to the applicant's email address.
+Each signed browser identity can make ten attempts and five email-verified
+submissions per minute. Verification email requests have separate limits of
+five per ten minutes per browser identity and five per ten minutes per recipient.
+The recipient limit applies across browser identities and job openings.
+
+These limits are tied to a browser identity and an email address. Applicants
+using separate browser identities and email addresses have independent budgets
+even when they share a network. Morrow has no per-person or network-wide cap at
+the published ingress.
 
 There is no candidate/application delete route or retention workflow. Resume
 bytes are private PostgreSQL records; deployments need an authorized backup and
