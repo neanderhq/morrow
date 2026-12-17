@@ -17,6 +17,7 @@ class DeploymentExamplesTests(unittest.TestCase):
         requirements = {item['name']: item for item in metadata['environment']}
         self.assertEqual(set(requirements), {
             'DATABASE_URL', 'BETTER_AUTH_URL', 'BETTER_AUTH_SECRET', 'NEANDER_AUTH_FIRST_PUBLISHER_URL',
+            'TRUSTED_CLIENT_IP_HEADER',
         })
         self.assertEqual(metadata['contract_version'], 2)
         self.assertEqual(metadata['managed_services'], {'web': ['auth', 'email']})
@@ -30,6 +31,11 @@ class DeploymentExamplesTests(unittest.TestCase):
         self.assertEqual(requirements['NEANDER_AUTH_FIRST_PUBLISHER_URL']['provider'], 'IdentityPlatform')
         self.assertIsNone(requirements['BETTER_AUTH_SECRET']['provider'])
         self.assertEqual(requirements['BETTER_AUTH_SECRET']['generator'], 'opaque-random')
+        # Neander fills this only where its load balancer sets the header; it must stay optional.
+        self.assertEqual(requirements['TRUSTED_CLIENT_IP_HEADER'], {
+            'service': 'web', 'name': 'TRUSTED_CLIENT_IP_HEADER', 'required': False,
+            'source': 'provisioned', 'provider': 'Neander', 'binding': 'client_ip_header',
+        })
         template = yaml.safe_load((ROOT / '.neander/template.yaml').read_text())
         self.assertEqual(template['seed']['command'], ['pnpm', 'run', 'db:seed', '--initial-publish'])
 

@@ -34,10 +34,29 @@ submissions per minute. Verification email requests have separate limits of
 five per ten minutes per browser identity and five per ten minutes per recipient.
 The recipient limit applies across browser identities and job openings.
 
-These limits are tied to a browser identity and an email address. Applicants
-using separate browser identities and email addresses have independent budgets
-even when they share a network. Morrow has no per-person or network-wide cap at
-the published ingress.
+A browser identity is free to request, so these limits alone do not stop one
+client that asks for a new identity before each request. When Neander supplies
+the optional trusted client IP binding (`TRUSTED_CLIENT_IP_HEADER`), all browser
+identities from one client address also share thirty attempts per ten minutes.
+IPv6 addresses count per /64. Every application request with a valid browser
+identity is an attempt, including verification email requests, submissions and
+incomplete forms. Neander's load balancer sets this header and replaces any value
+the client sends. Morrow never reads `X-Forwarded-For` for application limits.
+
+Neander fills the binding for cloud Preview. A Published app gets it only once
+Neander serves that app through its load balancer alone, which Neander enables
+per deployment and never on a first Publish. Desktop Preview never gets it.
+Without the binding, or on a request that lacks a valid address in the named
+header, only the browser and recipient limits apply. Applicants with separate
+browser identities and email addresses then have independent budgets.
+
+Applicants behind one shared address, such as an office network or a mobile
+carrier, share the per-address budget. A sender spread over many addresses is
+not bounded by it. Morrow has no per-person or global cap.
+
+Staff sign-in is limited per client address. It uses the trusted client address
+when the binding supplies one. Otherwise it keys on the first `X-Forwarded-For`
+address, which the client controls.
 
 There is no candidate/application delete route or retention workflow. Resume
 bytes are private PostgreSQL records; deployments need an authorized backup and
