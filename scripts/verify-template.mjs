@@ -18,6 +18,7 @@ import { fixturePort, fixtureSettings, openEmailFixture } from './fixtures/email
 import { startAuthEmulator } from "./test-native-auth.mjs";
 import { checkCompanyFirstUse } from "./check-company-first-use.mjs";
 import { startPublisherFixture } from "./fixtures/publisher.mjs";
+import { TRUSTED_FIXTURE_HEADER, checkTrustedClientSource } from "./check-trusted-client-source.mjs";
 
 const exec = promisify(execFile);
 const JOB = 'b1000000-0000-4000-8000-000000000001';
@@ -65,7 +66,8 @@ async function main() {
     emulator = await startAuthEmulator();
     await db.connect(); connected = true;
     await seed();
-    await start(name, origin.origin, databaseUrl, fixtureSettings(fixturePort));
+    // Requests without the named header keep the fallback limits the other checks use.
+    await start(name, origin.origin, databaseUrl, fixtureSettings(fixturePort) + `TRUSTED_CLIENT_IP_HEADER=${TRUSTED_FIXTURE_HEADER}\n`);
     const mailbox = await openEmailFixture({ container: name });
     const snapshot = (await db.query('SELECT id,title,state FROM job ORDER BY id')).rows;
     assert.equal(snapshot.length, 3);
@@ -207,6 +209,7 @@ async function main() {
       });
       assert.equal(limited.status(), attempt < 3 ? 401 : 429);
     }
+    await checkTrustedClientSource(origin.origin, JOB, mailbox);
     await checkBrowserJourneys(browser, context, origin.origin, JOB, mailbox);
     await anonymous.close();
     const integrationEnv = { ...process.env, MORROW_PHASE_MAIL_CONTAINER: name, PHASE2_ADMIN_EMAIL: 'admin@morrow.test', PHASE2_ADMIN_PASSWORD: password, PHASE3_ADMIN_EMAIL: 'admin@morrow.test', PHASE3_ADMIN_PASSWORD: password };
