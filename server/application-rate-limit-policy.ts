@@ -1,8 +1,12 @@
 import { createHash, createHmac, randomUUID, timingSafeEqual } from "node:crypto";
+import { trustedClientSource } from "./client-source.ts";
 
 export const APPLICATION_SUBMISSION_LIMIT = 5;
 export const APPLICATION_ATTEMPT_LIMIT = 10;
 export const APPLICATION_SUBMISSION_WINDOW_MS = 60_000;
+// Browser identities are free to request, so one trusted client address shares this budget.
+export const APPLICATION_SOURCE_ATTEMPT_LIMIT = 30;
+export const APPLICATION_SOURCE_WINDOW_MS = 10 * 60_000;
 export const APPLICATION_CLIENT_ID_COOKIE = "application_client_identity";
 const APPLICATION_CLIENT_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -37,6 +41,11 @@ export function applicationSubmissionClientKey(headers: Headers, secret: string)
   return identity ? createHmac("sha256", secret).update(`application-rate-limit:v1:${identity}`).digest("hex") : null;
 }
 
+export function applicationSourceKey(headers: Headers, secret: string) {
+  const source = trustedClientSource(headers);
+  return source && secret ? createHmac("sha256", secret).update(`application-source:v1:${source}`).digest("hex") : null;
+}
+
 export function applicationClientIdentitySetCookie(value: string, secure: boolean) {
   return `${APPLICATION_CLIENT_ID_COOKIE}=${value}; Path=/api; Max-Age=31536000; HttpOnly; SameSite=Lax${secure ? "; Secure" : ""}`;
 }
@@ -63,9 +72,11 @@ export function createRecruitingRateLimiter(recordRequest: RecordRequest) {
 
   return {
     consumeRecruitingRequest,
-    consumeApplicationAttempt(clientKeyHash: string) {
+    async consumeApplicationAttempt(clientKeyHash: string, sourceKeyHash: string | null = null) {
       const attemptKeyHash = createHash("sha256").update("application-attempt:v1:").update(clientKeyHash).digest("hex");
-      return consumeRecruitingRequest(attemptKeyHash, APPLICATION_ATTEMPT_LIMIT, APPLICATION_SUBMISSION_WINDOW_MS);
+      const browser = await consumeRecruitingRequest(attemptKeyHash, APPLICATION_ATTEMPT_LIMIT, APPLICATION_SUBMISSION_WINDOW_MS);
+      if (!browser.accepted || !sourceKeyHash) return browser;
+      return consumeRecruitingRequest(sourceKeyHash, APPLICATION_SOURCE_ATTEMPT_LIMIT, APPLICATION_SOURCE_WINDOW_MS);
     },
     consumeApplicationSubmission(clientKeyHash: string, now?: Date) {
       return consumeRecruitingRequest(clientKeyHash, APPLICATION_SUBMISSION_LIMIT, APPLICATION_SUBMISSION_WINDOW_MS, now);

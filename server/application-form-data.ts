@@ -1,4 +1,4 @@
-import { applicationSubmissionClientKey, type createRecruitingRateLimiter } from "./application-rate-limit-policy.ts";
+import { applicationSourceKey, applicationSubmissionClientKey, type createRecruitingRateLimiter } from "./application-rate-limit-policy.ts";
 import { MAX_RESUME_BYTES } from "./resume-validation.ts";
 
 // Allow room for form fields and multipart framing alongside a full-size resume.
@@ -37,7 +37,10 @@ export function createApplicationPost<Job, Submission>({
     const clientKey = applicationSubmissionClientKey(request.headers, secret);
     if (!clientKey) return Response.json({ error: "Please refresh the application form and try again." }, { status: 403 });
 
-    const form = await readApplicationForm(request, () => limiter.consumeApplicationAttempt(clientKey));
+    // Every verification email request and submission is an attempt, so a fresh browser
+    // identity does not reset the trusted client address's budget.
+    const sourceKey = applicationSourceKey(request.headers, secret);
+    const form = await readApplicationForm(request, () => limiter.consumeApplicationAttempt(clientKey, sourceKey));
     if (form instanceof Response) return form;
     const submission = await validate(form);
     if (submission instanceof Response) return submission;
