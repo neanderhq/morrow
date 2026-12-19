@@ -74,12 +74,12 @@ test("first admin uses the mounted credential adapters and requires verified ten
     useMountedAdapter = false;
     await assert.rejects(sendLink, unavailable);
     useMountedAdapter = true;
-    assert.deepEqual(actions, []);
+    assert.equal(actions.length, 0);
   });
 
   await t.test("sends a link only for the mounted adapter's publisher", async () => {
     await sendPublisherLink("other@example.test", appOrigin);
-    assert.deepEqual(actions, []);
+    assert.equal(actions.length, 0);
     await sendLink();
     assert.equal(actions.length, 1);
     assert.equal(actions[0].action, "sendOobCode");
@@ -104,7 +104,7 @@ test("first admin uses the mounted credential adapters and requires verified ten
     await assert.rejects(sendLink, unavailable);
     process.env.NEANDER_PUBLISHED_RUNTIME_URL = runtimeOrigin;
     assert.equal(adapterLoads, previousLoads);
-    assert.deepEqual(actions, []);
+    assert.equal(actions.length, 0);
   });
 
   await t.test("refuses to update an identity that fails tenant verification", async () => {
@@ -120,12 +120,12 @@ test("first admin uses the mounted credential adapters and requires verified ten
   await t.test("uses the shared Preview owner only when the published endpoint is absent", async () => {
     delete process.env.NEANDER_AUTH_FIRST_PUBLISHER_URL;
     await assert.rejects(enroll, unavailable);
-    assert.deepEqual(actions, []);
+    assert.equal(actions.length, 0);
     process.env.MORROW_TEST_PREVIEW_OWNER = publisherEmail;
     assert.equal(await enroll(), "fixture-owner");
     assert.deepEqual(actions.splice(0).map(({ action }) => action), ["signInWithEmailLink", "update"]);
     process.env.NEANDER_AUTH_FIRST_PUBLISHER_URL = "";
     await assert.rejects(sendLink, unavailable);
-    assert.deepEqual(actions, []);
+    assert.equal(actions.length, 0);
   });
 });
