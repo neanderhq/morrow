@@ -9,6 +9,10 @@ const mailToken = process.env.NEANDER_CERTIFICATION_MAIL_TOKEN;
 assert.equal(origin.href, `${origin.origin}/`);
 assert.equal(origin.protocol, 'https:');
 assert.ok(inbox && mailToken, 'Require the verified disposable publisher’s inbox');
+const firstApplicant = { address: process.env.NEANDER_CERTIFICATION_EDITOR_INBOX, token: process.env.NEANDER_CERTIFICATION_EDITOR_MAIL_TOKEN };
+const secondApplicant = { address: process.env.NEANDER_CERTIFICATION_REVIEWER_INBOX, token: process.env.NEANDER_CERTIFICATION_REVIEWER_MAIL_TOKEN };
+assert.ok(firstApplicant.address && firstApplicant.token && secondApplicant.address && secondApplicant.token);
+assert.equal(new Set([inbox, firstApplicant.address, secondApplicant.address]).size, 3, 'Require two separate run-scoped applicant inboxes');
 const password = `Morrow-${randomUUID()}`;
 
 const cookies = response => response.headers.getSetCookie().map(value => value.split(';', 1)[0]).join('; ');
@@ -101,23 +105,14 @@ async function applicationCode(address, token, seen = new Set()) {
 }
 
 async function checkSharedNetworkApplicant(path, clients) {
-  const address = `morrow-${randomUUID()}@${inbox.split('@')[1]}`;
-  const body = { address, password: `Morrow-${randomUUID()}` };
-  const { id } = await (await mailRequest('/accounts', 201, { method: 'POST', body })).json();
-  assert.ok(id, 'The second disposable mailbox has an account ID');
-  const { token } = await (await mailRequest('/token', 200, { method: 'POST', body })).json();
-  assert.ok(token, 'The second disposable mailbox has a read token');
-  try {
-    // Both recipients use the same runner and published origin.
-    const cookie = await newApplicationClient(clients);
-    const form = applicationForm(address);
-    await requestApplicationCode(path, cookie, form);
-    form.set('verificationCode', (await applicationCode(address, token)).code);
-    const submitted = await app(path, 201, { method: 'POST', cookie, body: form });
-    assert.ok((await submitted.json()).applicationId, 'An unrelated applicant on the shared network can submit');
-  } finally {
-    await mailRequest(`/accounts/${encodeURIComponent(id)}`, 204, { method: 'DELETE', token });
-  }
+  const { address, token } = secondApplicant;
+  // Both recipients use the same runner and published origin.
+  const cookie = await newApplicationClient(clients);
+  const form = applicationForm(address);
+  await requestApplicationCode(path, cookie, form);
+  form.set('verificationCode', (await applicationCode(address, token)).code);
+  const submitted = await app(path, 201, { method: 'POST', cookie, body: form });
+  assert.ok((await submitted.json()).applicationId, 'An unrelated applicant on the shared network can submit');
 }
 
 const ready = await app('/ready');
@@ -158,8 +153,8 @@ try {
   const applicationPath = `/api/careers/${opening.id}/applications`;
   const clients = new Set();
   const applicant = await newApplicationClient(clients);
-  const form = applicationForm(inbox);
-  const previousMail = new Set((await mailbox('/messages'))['hydra:member'].map(message => message.id));
+  const form = applicationForm(firstApplicant.address);
+  const previousMail = new Set((await mailbox('/messages', firstApplicant.token))['hydra:member'].map(message => message.id));
   await requestApplicationCode(applicationPath, applicant, form);
   for (let accepted = 1; accepted < 5; accepted++) {
     await requestApplicationCode(applicationPath, await newApplicationClient(clients), form);
@@ -174,7 +169,7 @@ try {
   await checkSharedNetworkApplicant(applicationPath, clients);
   console.log('PASS: A different recipient on the same runner network receives verification and submits an application with HTTP 201.');
 
-  const verification = await applicationCode(inbox, mailToken, previousMail);
+  const verification = await applicationCode(firstApplicant.address, firstApplicant.token, previousMail);
   verificationMessageId = verification.id;
   form.set('verificationCode', verification.code);
   const posted = await app(applicationPath, 201, {
@@ -200,11 +195,11 @@ try {
 
   const deadline = Date.now() + 150_000;
   while (!messageId && Date.now() < deadline) {
-    const listed = (await mailbox('/messages'))['hydra:member'].find(message => message.subject === subject);
+    const listed = (await mailbox('/messages', firstApplicant.token))['hydra:member'].find(message => message.subject === subject);
     if (listed) {
-      const message = await mailbox(`/messages/${encodeURIComponent(listed.id)}`);
+      const message = await mailbox(`/messages/${encodeURIComponent(listed.id)}`, firstApplicant.token);
       assert.ok(message.text?.includes(body));
-      assert.ok(message.to.some(item => item.address === inbox));
+      assert.ok(message.to.some(item => item.address === firstApplicant.address));
       messageId = message.id;
     } else {
       await pause(3_000);
