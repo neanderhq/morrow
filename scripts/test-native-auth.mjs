@@ -12,7 +12,7 @@ import { initializeApp, deleteApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
 
 const require = createRequire(import.meta.url);
-async function unusedPort() {
+export async function unusedPort() {
   const listener = createServer().listen(0, '127.0.0.1');
   await once(listener, 'listening');
   const { port } = listener.address();
@@ -20,7 +20,7 @@ async function unusedPort() {
   return port;
 }
 
-export async function startAuthEmulator() {
+export async function startAuthEmulator(env = process.env) {
   const directory = await mkdtemp(join(tmpdir(), 'morrow-auth-'));
   const [authPort, hubPort, loggingPort] = await Promise.all([unusedPort(), unusedPort(), unusedPort()]);
   const projectId = 'demo-morrow-' + randomUUID().slice(0, 8);
@@ -33,7 +33,7 @@ export async function startAuthEmulator() {
   const log = await open(logPath, 'wx+', 0o600);
   const child = spawn(process.execPath, [require.resolve('firebase-tools/lib/bin/firebase.js'), 'emulators:start',
     '--only', 'auth', '--project', projectId, '--config', configFile], {
-    cwd: directory, env: { ...process.env, CI: 'true', FIREBASE_CLI_DISABLE_UPDATE_CHECK: 'true' },
+    cwd: directory, env: { ...env, CI: 'true', FIREBASE_CLI_DISABLE_UPDATE_CHECK: 'true' },
     stdio: ['ignore', log.fd, log.fd],
   });
   const endpoint = '127.0.0.1:' + authPort;
@@ -43,7 +43,16 @@ export async function startAuthEmulator() {
     if (admin) await deleteApp(admin);
     if (previousEmulator === undefined) delete process.env.FIREBASE_AUTH_EMULATOR_HOST;
     else process.env.FIREBASE_AUTH_EMULATOR_HOST = previousEmulator;
-    if (child.exitCode === null) { child.kill('SIGINT'); await once(child, 'exit'); }
+    if (child.pid && child.exitCode === null && child.signalCode === null) {
+      const exited = once(child, 'exit');
+      const timeout = setTimeout(() => child.kill('SIGKILL'), 3000);
+      try {
+        child.kill('SIGINT');
+        await exited;
+      } finally {
+        clearTimeout(timeout);
+      }
+    }
     await log.close();
     await rm(directory, { recursive: true, force: true });
   }
