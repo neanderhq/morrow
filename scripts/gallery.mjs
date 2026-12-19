@@ -88,7 +88,10 @@ async function manualInterview(page, origin) {
   await section.getByText('Interview scheduled.', { exact: true }).waitFor();
   const booking = section.getByRole('region', { name: 'Interview with Casey Brooks' });
   await booking.getByText('Scheduled', { exact: true }).waitFor();
-  await booking.getByRole('button', { name: 'Reschedule' }).press('Enter');
+  // Saving closes the first editor and returns focus on the next animation frame.
+  await form.waitFor({ state: 'detached' });
+  await section.locator('button:focus').waitFor();
+  await booking.getByRole('button', { name: 'Reschedule' }).click();
   const editor = section.getByRole('form', { name: 'Reschedule interview' });
   assert.equal(await editor.getByLabel('Location or meeting link').inputValue(), 'Demo meeting room');
   await editor.getByRole('button', { name: 'Save new time' }).waitFor();
