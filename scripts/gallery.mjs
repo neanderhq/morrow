@@ -92,6 +92,10 @@ async function manualInterview(page, origin) {
   const editor = section.getByRole('form', { name: 'Reschedule interview' });
   assert.equal(await editor.getByLabel('Location or meeting link').inputValue(), 'Demo meeting room');
   await editor.getByRole('button', { name: 'Save new time' }).waitFor();
+  // Let the editor's focus effect finish before positioning the section.
+  await editor.locator(':focus').waitFor();
+  await editor.locator(':focus').blur();
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   return section.getByRole('heading', { name: 'Interviews', exact: true });
 }
 
