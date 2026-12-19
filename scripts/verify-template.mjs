@@ -49,7 +49,7 @@ async function main() {
     }
     throw new Error('Morrow production image did not become ready');
   }
-  async function start(containerName, url, connection, extraEnvironment = "") {
+  async function start(containerName, url, connection, extraEnvironment = "", publisherAdapter) {
     const runtimeDb = new URL(connection);
     if (process.platform === 'darwin') runtimeDb.hostname = 'host.docker.internal';
     const file = join(directory, `${containerName}.env`);
@@ -57,7 +57,9 @@ async function main() {
     await writeFile(file, `DATABASE_URL=${runtimeDb.href}\nBETTER_AUTH_URL=${url}\nBETTER_AUTH_SECRET=${secret}\n${authEnv}\n${extraEnvironment}`, { mode: 0o644 });
     const port = new URL(url).port || 80;
     const network = process.platform === 'linux' ? ['--network', 'host', '--env', `PORT=${port}`] : ['--publish', `127.0.0.1:${port}:8080`];
-    await exec('docker', ['run', '--detach', '--name', containerName, '--mount', `type=bind,src=${file},dst=/run/secrets/neander_environment,readonly`, ...network, image], { timeout: 60000 });
+    const mounts = ['--mount', `type=bind,src=${file},dst=/run/secrets/neander_environment,readonly`];
+    if (publisherAdapter) mounts.push('--mount', `type=bind,src=${publisherAdapter},dst=/run/secrets/publisher.cjs,readonly`);
+    await exec('docker', ['run', '--detach', '--name', containerName, ...mounts, ...network, image], { timeout: 60000 });
     names.push(containerName); await ready(url);
   }
   async function json(response, status = 200) { assert.equal(response.status(), status, await response.text()); return response.json(); }
@@ -247,8 +249,15 @@ async function main() {
       await run(process.execPath, ['.neander/migrate.mjs'], { env });
       const bootstrapContainer = `${name}-bootstrap`;
       const bootstrapPort = fixturePort + 2;
+      const adapter = join(directory, 'publisher.cjs');
+      await writeFile(adapter, `exports.requestFirstPublisher = () => fetch(process.env.MORROW_TEST_PUBLISHER_URL, {
+        method: 'POST', redirect: 'error', signal: AbortSignal.timeout(8000),
+      });\n`, { mode: 0o644 });
+      const runtimeOrigin = 'https://runtime.example.test';
       await start(bootstrapContainer, bootstrapOrigin.origin, bootstrapUrl.href,
-        `NEANDER_AUTH_FIRST_PUBLISHER_URL=${publisher.containerUrl}\n` + fixtureSettings(bootstrapPort));
+        `NEANDER_PUBLISHED_RUNTIME_URL=${runtimeOrigin}\nNEANDER_AUTH_FIRST_PUBLISHER_URL=${runtimeOrigin}/cloud/auth/first-publisher\n` +
+        `NEANDER_AUTH_CREDENTIAL_MODE=app-pass\nMORROW_TEST_PUBLISHER_URL=${publisher.containerUrl}\n` +
+        fixtureSettings(bootstrapPort), adapter);
       const bootstrapMailbox = await openEmailFixture({ container: bootstrapContainer, port: bootstrapPort });
       const httpEmail = `phase-admin-${randomUUID()}@example.invalid`;
       publisher.setEmail(httpEmail);

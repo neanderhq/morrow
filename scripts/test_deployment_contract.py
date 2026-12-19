@@ -17,6 +17,7 @@ class DeploymentExamplesTests(unittest.TestCase):
         requirements = {item['name']: item for item in metadata['environment']}
         self.assertEqual(set(requirements), {
             'DATABASE_URL', 'BETTER_AUTH_URL', 'BETTER_AUTH_SECRET', 'NEANDER_AUTH_FIRST_PUBLISHER_URL',
+            'NEANDER_AUTH_CREDENTIAL_MODE',
         })
         self.assertEqual(metadata['contract_version'], 2)
         self.assertEqual(metadata['managed_services'], {'web': ['auth', 'email']})
@@ -28,6 +29,13 @@ class DeploymentExamplesTests(unittest.TestCase):
         self.assertEqual(requirements['BETTER_AUTH_URL']['binding'], 'public_origin')
         self.assertEqual(requirements['NEANDER_AUTH_FIRST_PUBLISHER_URL']['source'], 'provisioned')
         self.assertEqual(requirements['NEANDER_AUTH_FIRST_PUBLISHER_URL']['provider'], 'IdentityPlatform')
+        self.assertEqual(requirements['NEANDER_AUTH_CREDENTIAL_MODE'], {
+            'name': 'NEANDER_AUTH_CREDENTIAL_MODE',
+            'service': 'web',
+            'required': False,
+            'source': 'provisioned',
+            'provider': 'IdentityPlatform',
+        })
         self.assertIsNone(requirements['BETTER_AUTH_SECRET']['provider'])
         self.assertEqual(requirements['BETTER_AUTH_SECRET']['generator'], 'opaque-random')
         template = yaml.safe_load((ROOT / '.neander/template.yaml').read_text())
