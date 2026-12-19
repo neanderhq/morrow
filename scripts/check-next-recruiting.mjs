@@ -12,8 +12,8 @@ export async function json(response, status = 200) {
   return response.json();
 }
 
-export async function signIn(browser, origin, email, password, viewport = { width: 375, height: 900 }) {
-  const context = await browser.newContext({ viewport, reducedMotion: 'reduce' });
+export async function signIn(browser, origin, email, password, viewport = { width: 375, height: 900 }, options = {}) {
+  const context = await browser.newContext({ viewport, reducedMotion: 'reduce', ...options });
   await json(await context.request.post(origin + '/api/auth/sign-in/email', {
     headers: { origin, 'x-forwarded-for': '2001:db8:' + randomUUID().slice(0,4) + ':ef12::1' },
     data: { email, password },
