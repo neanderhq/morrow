@@ -250,13 +250,14 @@ async function main() {
       const bootstrapContainer = `${name}-bootstrap`;
       const bootstrapPort = fixturePort + 2;
       const adapter = join(directory, 'publisher.cjs');
-      await writeFile(adapter, `exports.requestFirstPublisher = () => fetch(${JSON.stringify(publisher.containerUrl)}, {
+      await writeFile(adapter, `exports.requestFirstPublisher = () => fetch(process.env.MORROW_TEST_PUBLISHER_URL, {
         method: 'POST', redirect: 'error', signal: AbortSignal.timeout(8000),
       });\n`, { mode: 0o644 });
       const runtimeOrigin = 'https://runtime.example.test';
       await start(bootstrapContainer, bootstrapOrigin.origin, bootstrapUrl.href,
         `NEANDER_PUBLISHED_RUNTIME_URL=${runtimeOrigin}\nNEANDER_AUTH_FIRST_PUBLISHER_URL=${runtimeOrigin}/cloud/auth/first-publisher\n` +
-        'NEANDER_AUTH_CREDENTIAL_MODE=app-pass\n' + fixtureSettings(bootstrapPort), adapter);
+        `NEANDER_AUTH_CREDENTIAL_MODE=app-pass\nMORROW_TEST_PUBLISHER_URL=${publisher.containerUrl}\n` +
+        fixtureSettings(bootstrapPort), adapter);
       const bootstrapMailbox = await openEmailFixture({ container: bootstrapContainer, port: bootstrapPort });
       const httpEmail = `phase-admin-${randomUUID()}@example.invalid`;
       publisher.setEmail(httpEmail);

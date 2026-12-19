@@ -12,6 +12,14 @@ const endpoint = runtimeOrigin + "/cloud/auth/first-publisher";
 const tenant = "fixture-tenant";
 const actions: Array<{ action: string; body: Record<string, unknown> }> = [];
 let identity = { uid: "fixture-owner", email: publisherEmail, email_verified: true, firebase: { tenant } };
+let workloadTokenAttempts = 0;
+
+export class GoogleAuth {
+  async getIdTokenClient() {
+    workloadTokenAttempts++;
+    throw new Error("Workload identity is unavailable in the fixture");
+  }
+}
 
 export const authConfiguration = () => ({ tenantId: tenant });
 export const tenantAuth = () => ({
@@ -39,6 +47,9 @@ test("first admin uses the mounted credential adapters and requires verified ten
       if (context.parentURL === moduleUrl && specifier === "./auth") {
         return { url: import.meta.url, shortCircuit: true };
       }
+      if (specifier === "google-auth-library") {
+        return { url: import.meta.url, shortCircuit: true };
+      }
       if (specifier === "/run/secrets/publisher.cjs") {
         adapterLoads++;
         return nextResolve(useMountedAdapter ? adapter : join(directory, "unmounted.cjs"), context);
@@ -47,6 +58,9 @@ test("first admin uses the mounted credential adapters and requires verified ten
     },
   });
   t.after(() => hooks.deregister());
+  t.afterEach(() => {
+    assert.equal(workloadTokenAttempts, 0, "Publisher setup must never attempt a workload ID token");
+  });
   const environment = {
     NEANDER_AUTH_CREDENTIAL_MODE: "app-pass",
     NEANDER_PUBLISHED_RUNTIME_URL: runtimeOrigin,
