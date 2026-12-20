@@ -6,7 +6,7 @@ import { APPLICATION_SUBMISSION_WINDOW_MS, createRecruitingRateLimiter } from ".
 export { APPLICATION_SUBMISSION_LIMIT, APPLICATION_SUBMISSION_WINDOW_MS, applicationSubmissionClientKey, applicationClientIdentitySetCookie, issueApplicationClientIdentity, shouldAcceptApplicationSubmission, verifyApplicationClientIdentity } from "./application-rate-limit-policy";
 let nextCleanupAt = 0;
 
-export const { consumeApplicationAttempt, consumeApplicationSubmission, consumeRecruitingRequest } =
+export const { consumeApplicationAttempt, consumeApplicationSubmission, consumeRecruitingRequest, consumeVerificationEmail } =
   createRecruitingRateLimiter(recordRecruitingRequest);
 
 async function recordRecruitingRequest(clientKeyHash: string, requestLimit: number, windowMs: number, now: Date) {

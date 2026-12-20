@@ -37,22 +37,28 @@ The recipient limit applies across browser identities and job openings.
 A browser identity is free to request, so these limits alone do not stop one
 client that asks for a new identity before each request. When Neander supplies
 the optional trusted client IP binding (`TRUSTED_CLIENT_IP_HEADER`), all browser
-identities from one client address also share thirty attempts per ten minutes.
-IPv6 addresses count per /64. Every application request with a valid browser
-identity is an attempt, including verification email requests, submissions and
-incomplete forms. Neander's load balancer sets this header and replaces any value
-the client sends. Morrow never reads `X-Forwarded-For` for application limits.
+identities from one client address also share thirty verification emails per ten
+minutes. IPv6 addresses count per /64. Only a request that would send a
+verification email spends this budget. Incomplete forms and submissions with a
+delivered code do not, so applicants behind one address can still submit their
+codes after the address has used it. Neander's load balancer sets this header and
+replaces any value the client sends. Morrow never reads `X-Forwarded-For` for
+application limits.
 
-Neander fills the binding for cloud Preview. A Published app gets it only once
-Neander serves that app through its load balancer alone, which Neander enables
-per deployment and never on a first Publish. Desktop Preview never gets it.
+Neander fills the binding for cloud Preview when it can confirm the preview's
+allocation at launch; a Preview launched after that check failed or timed out
+runs without it. A Published app gets it only once Neander serves that app
+through its load balancer alone, which Neander enables per deployment and never
+on a first Publish. Desktop Preview never gets it.
 Without the binding, or on a request that lacks a valid address in the named
 header, only the browser and recipient limits apply. Applicants with separate
 browser identities and email addresses then have independent budgets.
 
 Applicants behind one shared address, such as an office network or a mobile
-carrier, share the per-address budget. A sender spread over many addresses is
-not bounded by it. Morrow has no per-person or global cap.
+carrier, share the per-address email budget. Once thirty codes have been sent
+there in ten minutes, the next applicant there waits for the window to reopen.
+A sender spread over many addresses is not bounded by it. Morrow has no
+per-person or global cap.
 
 Staff sign-in is limited per client address. It uses the trusted client address
 when the binding supplies one. Otherwise it keys on the first `X-Forwarded-For`

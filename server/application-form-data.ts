@@ -26,7 +26,8 @@ export function createApplicationPost<Job, Submission>({
   getClientSecret: () => string;
   limiter: ApplicationLimiter;
   validate: (form: FormData) => Promise<Submission | Response>;
-  verify: (job: Job, submission: Submission, clientKey: string, secret: string) => Promise<Response | undefined>;
+  // sourceKey is the trusted client address key, or null when Neander supplies no trusted address.
+  verify: (job: Job, submission: Submission, clientKey: string, secret: string, sourceKey: string | null) => Promise<Response | undefined>;
   save: (job: Job, submission: Submission) => Promise<Response>;
 }) {
   return async (request: Request, context: ApplicationContext) => {
@@ -37,14 +38,11 @@ export function createApplicationPost<Job, Submission>({
     const clientKey = applicationSubmissionClientKey(request.headers, secret);
     if (!clientKey) return Response.json({ error: "Please refresh the application form and try again." }, { status: 403 });
 
-    // Every verification email request and submission is an attempt, so a fresh browser
-    // identity does not reset the trusted client address's budget.
-    const sourceKey = applicationSourceKey(request.headers, secret);
-    const form = await readApplicationForm(request, () => limiter.consumeApplicationAttempt(clientKey, sourceKey));
+    const form = await readApplicationForm(request, () => limiter.consumeApplicationAttempt(clientKey));
     if (form instanceof Response) return form;
     const submission = await validate(form);
     if (submission instanceof Response) return submission;
-    const verification = await verify(job, submission, clientKey, secret);
+    const verification = await verify(job, submission, clientKey, secret, applicationSourceKey(request.headers, secret));
     if (verification) return verification;
 
     const limit = await limiter.consumeApplicationSubmission(clientKey);

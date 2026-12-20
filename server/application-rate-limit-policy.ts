@@ -4,9 +4,11 @@ import { trustedClientSource } from "./client-source.ts";
 export const APPLICATION_SUBMISSION_LIMIT = 5;
 export const APPLICATION_ATTEMPT_LIMIT = 10;
 export const APPLICATION_SUBMISSION_WINDOW_MS = 60_000;
-// Browser identities are free to request, so one trusted client address shares this budget.
-export const APPLICATION_SOURCE_ATTEMPT_LIMIT = 30;
-export const APPLICATION_SOURCE_WINDOW_MS = 10 * 60_000;
+export const APPLICATION_EMAIL_LIMIT = 5;
+export const APPLICATION_EMAIL_WINDOW_MS = 10 * 60_000;
+// Browser identities are free to request, so one trusted client address shares this
+// verification email budget. Submissions with a delivered code do not spend it.
+export const APPLICATION_SOURCE_EMAIL_LIMIT = 30;
 export const APPLICATION_CLIENT_ID_COOKIE = "application_client_identity";
 const APPLICATION_CLIENT_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -72,11 +74,26 @@ export function createRecruitingRateLimiter(recordRequest: RecordRequest) {
 
   return {
     consumeRecruitingRequest,
-    async consumeApplicationAttempt(clientKeyHash: string, sourceKeyHash: string | null = null) {
+    consumeApplicationAttempt(clientKeyHash: string) {
       const attemptKeyHash = createHash("sha256").update("application-attempt:v1:").update(clientKeyHash).digest("hex");
-      const browser = await consumeRecruitingRequest(attemptKeyHash, APPLICATION_ATTEMPT_LIMIT, APPLICATION_SUBMISSION_WINDOW_MS);
-      if (!browser.accepted || !sourceKeyHash) return browser;
-      return consumeRecruitingRequest(sourceKeyHash, APPLICATION_SOURCE_ATTEMPT_LIMIT, APPLICATION_SOURCE_WINDOW_MS);
+      return consumeRecruitingRequest(attemptKeyHash, APPLICATION_ATTEMPT_LIMIT, APPLICATION_SUBMISSION_WINDOW_MS);
+    },
+    // Separate budgets leave unrelated applicants able to apply. The browser is charged first, so one
+    // browser over its own budget cannot spend its network's; the client address next, so fresh
+    // identities from one address stop before they spend other people's recipient budgets.
+    async consumeVerificationEmail(secret: string, clientKeyHash: string, sourceKeyHash: string | null, recipient: string) {
+      const budgets = [
+        ["browser", clientKeyHash, APPLICATION_EMAIL_LIMIT],
+        ["source", sourceKeyHash, APPLICATION_SOURCE_EMAIL_LIMIT],
+        ["recipient", recipient, APPLICATION_EMAIL_LIMIT],
+      ] as const;
+      for (const [kind, value, requestLimit] of budgets) {
+        if (!value) continue;
+        const key = createHmac("sha256", secret).update(`application-email-mail:v1:${kind}:${value}`).digest("hex");
+        const limit = await consumeRecruitingRequest(key, requestLimit, APPLICATION_EMAIL_WINDOW_MS);
+        if (!limit.accepted) return limit;
+      }
+      return { accepted: true, retryAfterSeconds: 0 };
     },
     consumeApplicationSubmission(clientKeyHash: string, now?: Date) {
       return consumeRecruitingRequest(clientKeyHash, APPLICATION_SUBMISSION_LIMIT, APPLICATION_SUBMISSION_WINDOW_MS, now);

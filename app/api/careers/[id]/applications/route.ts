@@ -1,4 +1,4 @@
-import { createHmac, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { and, eq, or, sql } from "drizzle-orm";
 import { getDb } from "../../../../../server/db";
 import { validEmail } from "../../../../../server/policy";
@@ -6,7 +6,7 @@ import { candidateProfileName, isUuid, normalizeApplicantEmail, validWebUrl } fr
 import { MAX_RESUME_BYTES, validateResumeBytes } from "../../../../../server/resume-validation";
 import { applicationStageHistory, applications, auditEvents, candidates, jobs, workspaces } from "../../../../../server/schema";
 import { sameOrigin } from "../../../../../server/http";
-import { consumeApplicationAttempt, consumeApplicationSubmission, consumeRecruitingRequest } from "../../../../../server/application-rate-limit";
+import { consumeApplicationAttempt, consumeApplicationSubmission, consumeVerificationEmail } from "../../../../../server/application-rate-limit";
 import { applicationRateLimitResponse, createApplicationPost } from "../../../../../server/application-form-data";
 import { issueApplicationEmailCode, verifyApplicationEmailCode } from "../../../../../server/application-email-code";
 import { emailConfig, sendManagedEmail } from "../../../../../server/rejection-provider";
@@ -116,7 +116,7 @@ export const POST = createApplicationPost({
   getClientSecret: () => process.env.BETTER_AUTH_SECRET ?? "",
   limiter: { consumeApplicationAttempt, consumeApplicationSubmission },
   validate: validateApplication,
-  async verify(_job, { email, verificationCode }, clientKey, secret) {
+  async verify(_job, { email, verificationCode }, clientKey, secret, sourceKey) {
     if (verificationCode) {
       if (verifyApplicationEmailCode(secret, email, verificationCode)) return;
       return response("Enter a valid verification code for this email address or request a new one.", 400);
@@ -125,12 +125,8 @@ export const POST = createApplicationPost({
     const config = emailConfig();
     if (!config) return response("Email verification is temporarily unavailable. Please try again.", 503);
 
-    // Separate browser and recipient budgets leave unrelated applicants able to apply.
-    for (const [kind, value] of [["browser", clientKey], ["recipient", email]]) {
-      const key = createHmac("sha256", secret).update(`application-email-mail:v1:${kind}:${value}`).digest("hex");
-      const limit = await consumeRecruitingRequest(key, 5, 10 * 60_000);
-      if (!limit.accepted) return applicationRateLimitResponse(limit.retryAfterSeconds);
-    }
+    const limit = await consumeVerificationEmail(secret, clientKey, sourceKey, email);
+    if (!limit.accepted) return applicationRateLimitResponse(limit.retryAfterSeconds);
 
     const code = issueApplicationEmailCode(secret, email);
     const sent = await sendManagedEmail(config, {

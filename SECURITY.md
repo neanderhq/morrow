@@ -19,7 +19,7 @@ or deployment. Scanners cannot prove an absence of vulnerabilities.
 
 Preserve server-side workspace/job authorization, Origin checks, private resume
 downloads and document validation. Read [known limitations](docs/limitations.md):
-manual link delivery, sole-Admin recovery, a submission limit that is only
+manual link delivery, sole-Admin recovery, application limits that are only
 cookie-based where Neander supplies no trusted client address, and missing record
 deletion are scope limits, not security features.
 

@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { APPLICATION_ATTEMPT_LIMIT, APPLICATION_CLIENT_ID_COOKIE, APPLICATION_SOURCE_ATTEMPT_LIMIT, APPLICATION_SOURCE_WINDOW_MS, applicationSourceKey, createRecruitingRateLimiter, issueApplicationClientIdentity } from "../server/application-rate-limit-policy.ts";
-import { createApplicationPost } from "../server/application-form-data.ts";
+import { APPLICATION_CLIENT_ID_COOKIE, APPLICATION_EMAIL_LIMIT, APPLICATION_EMAIL_WINDOW_MS, APPLICATION_SOURCE_EMAIL_LIMIT, applicationSourceKey, createRecruitingRateLimiter, issueApplicationClientIdentity } from "../server/application-rate-limit-policy.ts";
+import { applicationRateLimitResponse, createApplicationPost } from "../server/application-form-data.ts";
+import { issueApplicationEmailCode, verifyApplicationEmailCode } from "../server/application-email-code.ts";
 import { trustedClientSource } from "../server/client-source.ts";
 
 const HEADER = "X-Neander-Client-IP";
@@ -57,78 +58,122 @@ test("source keys are secret-scoped and need both the binding and a secret", asy
   await withTrustedHeader(undefined, () => assert.equal(applicationSourceKey(headers, "first-secret"), null));
 });
 
-test("fresh browser identities from one trusted address share the source attempt budget", async () => {
-  const secret = "source-budget-test";
-  const counters = new Map<string, { requestCount: number; windowStartedAt: Date; windowMs: number }>();
-  const limiter = createRecruitingRateLimiter(async (key, _limit, windowMs, now) => {
+function countingLimiter() {
+  const counters = new Map<string, { requestCount: number; windowStartedAt: Date }>();
+  return createRecruitingRateLimiter(async (key, _limit, _windowMs, now) => {
     const previous = counters.get(key);
-    const counter = { requestCount: (previous?.requestCount ?? 0) + 1, windowStartedAt: previous?.windowStartedAt ?? now, windowMs };
+    const counter = { requestCount: (previous?.requestCount ?? 0) + 1, windowStartedAt: previous?.windowStartedAt ?? now };
     counters.set(key, counter);
     return counter;
   });
-  let verified = 0;
+}
+
+test("applicants behind one trusted address who all request codes first can all submit", async () => {
+  const secret = "source-budget-test";
+  const limiter = countingLimiter();
+  const mailbox = new Map<string, string>();
+  const saved: string[] = [];
   const post = createApplicationPost({
     loadJob: async () => ({ id: "fixture-job" }),
     getClientSecret: () => secret,
     limiter,
-    validate: async () => ({}),
-    verify: async () => {
-      verified += 1;
+    validate: async (form) => {
+      const email = String(form.get("email") ?? "");
+      return email ? { email, verificationCode: String(form.get("verificationCode") ?? "") } : new Response(null, { status: 400 });
+    },
+    // The application route's order: a delivered code is checked, otherwise the email budgets apply before a send.
+    verify: async (_job, { email, verificationCode }, clientKey, routeSecret, sourceKey) => {
+      if (verificationCode) return verifyApplicationEmailCode(routeSecret, email, verificationCode) ? undefined : new Response(null, { status: 400 });
+      const limit = await limiter.consumeVerificationEmail(routeSecret, clientKey, sourceKey, email);
+      if (!limit.accepted) return applicationRateLimitResponse(limit.retryAfterSeconds);
+      mailbox.set(email, issueApplicationEmailCode(routeSecret, email));
       return new Response(null, { status: 202 });
     },
-    save: async () => assert.fail("No submission is verified in this test"),
+    save: async (_job, { email }) => {
+      saved.push(email);
+      return new Response(null, { status: 201 });
+    },
   });
   const context = { params: Promise.resolve({ id: "fixture-job" }) };
   let requests = 0;
-  const freshClient = (address: string) => {
-    requests += 1;
-    const form = new FormData();
-    form.set("fullName", "Fictional Applicant");
-    return new Request("https://recruiting.example", {
-      method: "POST",
-      headers: {
-        cookie: `${APPLICATION_CLIENT_ID_COOKIE}=${issueApplicationClientIdentity(secret)}`,
-        [HEADER]: address,
-        "x-forwarded-for": `192.0.2.${requests % 250}`,
-      },
-      body: form,
-    });
+  // One applicant is one browser identity; every request also rotates X-Forwarded-For.
+  const applicant = (address: string) => {
+    const cookie = `${APPLICATION_CLIENT_ID_COOKIE}=${issueApplicationClientIdentity(secret)}`;
+    return (fields: Record<string, string>) => {
+      requests += 1;
+      const form = new FormData();
+      for (const [name, value] of Object.entries(fields)) form.set(name, value);
+      return post(new Request("https://recruiting.example", {
+        method: "POST",
+        headers: { cookie, [HEADER]: address, "x-forwarded-for": `192.0.2.${requests % 250}` },
+        body: form,
+      }), context);
+    };
   };
 
   await withTrustedHeader(HEADER, async () => {
-    for (let index = 0; index < APPLICATION_SOURCE_ATTEMPT_LIMIT; index += 1) {
-      assert.equal((await post(freshClient("2001:db8:7:7::1"), context)).status, 202);
+    for (let index = 0; index < 40; index += 1) {
+      assert.equal((await applicant("2001:db8:7:7::1")({})).status, 400, "Invalid forms send no email and spend no address budget");
     }
-    const limited = await post(freshClient("2001:db8:7:7::2"), context);
-    assert.equal(limited.status, 429, "A new browser identity and another address in the same /64 share the budget");
-    const retryAfter = Number(limited.headers.get("Retry-After"));
-    assert.ok(retryAfter > 60 && retryAfter <= APPLICATION_SOURCE_WINDOW_MS / 1000);
-    assert.equal(verified, APPLICATION_SOURCE_ATTEMPT_LIMIT, "A throttled source sends no verification email");
+    const office = Array.from({ length: APPLICATION_SOURCE_EMAIL_LIMIT }, (_, index) => ({
+      email: `office-${index}@example.test`,
+      send: applicant(`2001:db8:7:7::${(index + 1).toString(16)}`),
+    }));
+    for (const { email, send } of office) assert.equal((await send({ email })).status, 202);
+    assert.equal(mailbox.size, APPLICATION_SOURCE_EMAIL_LIMIT);
 
-    assert.equal((await post(freshClient("198.51.100.7"), context)).status, 202, "Another client address keeps its own budget");
-    assert.equal((await post(freshClient("2001:db8:7:8::1"), context)).status, 202);
+    const limited = await applicant("2001:db8:7:7::ffff")({ email: "one-more@example.test" });
+    assert.equal(limited.status, 429, "A new browser identity and another address in the same /64 share the email budget");
+    const retryAfter = Number(limited.headers.get("Retry-After"));
+    assert.ok(retryAfter > 60 && retryAfter <= APPLICATION_EMAIL_WINDOW_MS / 1000);
+    assert.ok(!mailbox.has("one-more@example.test"), "A throttled address sends no verification email");
+
+    for (const { email, send } of office) {
+      assert.equal((await send({ email, verificationCode: mailbox.get(email) ?? "" })).status, 201,
+        "Submitting a delivered code does not depend on the address's email budget");
+    }
+    assert.equal(saved.length, APPLICATION_SOURCE_EMAIL_LIMIT);
+
+    assert.equal((await applicant("198.51.100.7")({ email: "elsewhere@example.test" })).status, 202, "Another client address keeps its own budget");
+    assert.equal((await applicant("2001:db8:7:8::1")({ email: "next-network@example.test" })).status, 202);
   });
 
   await withTrustedHeader(undefined, async () => {
-    for (let index = 0; index <= APPLICATION_SOURCE_ATTEMPT_LIMIT; index += 1) {
-      assert.equal((await post(freshClient("203.0.113.9"), context)).status, 202,
+    for (let index = 0; index <= APPLICATION_SOURCE_EMAIL_LIMIT; index += 1) {
+      assert.equal((await applicant("203.0.113.9")({ email: `unbound-${index}@example.test` })).status, 202,
         "Without the binding only the browser and recipient limits apply");
     }
   });
 });
 
-test("a browser over its own attempt budget does not spend its network's budget", async () => {
+test("the address budget sits between the browser and recipient email budgets", async () => {
   const secret = "source-budget-order-test";
+  const sourceCharges: number[] = [];
   const counts = new Map<string, number>();
-  const limiter = createRecruitingRateLimiter(async (key, _limit, _windowMs, now) => {
+  const limiter = createRecruitingRateLimiter(async (key, requestLimit, _windowMs, now) => {
     counts.set(key, (counts.get(key) ?? 0) + 1);
+    if (requestLimit === APPLICATION_SOURCE_EMAIL_LIMIT) sourceCharges.push(counts.get(key) ?? 0);
     return { requestCount: counts.get(key) ?? 0, windowStartedAt: now };
   });
-  const identity = new Headers({ cookie: `${APPLICATION_CLIENT_ID_COOKIE}=${issueApplicationClientIdentity(secret)}`, [HEADER]: "198.51.100.9" });
+  const sourceKey = (address: string) => applicationSourceKey(new Headers({ [HEADER]: address }), secret);
   await withTrustedHeader(HEADER, async () => {
-    const sourceKey = applicationSourceKey(identity, secret);
-    assert.ok(sourceKey);
-    for (let index = 0; index < 25; index += 1) await limiter.consumeApplicationAttempt("one-browser", sourceKey);
-    assert.equal(counts.get(sourceKey), APPLICATION_ATTEMPT_LIMIT, "Only the browser's accepted attempts reach the source budget");
+    const office = sourceKey("198.51.100.9");
+    assert.ok(office);
+    for (let index = 0; index < 25; index += 1) {
+      await limiter.consumeVerificationEmail(secret, "one-browser", office, `applicant-${index}@example.test`);
+    }
+    assert.equal(sourceCharges.length, APPLICATION_EMAIL_LIMIT, "A browser over its own email budget does not spend its network's");
+
+    for (let index = APPLICATION_EMAIL_LIMIT; index < APPLICATION_SOURCE_EMAIL_LIMIT; index += 1) {
+      assert.equal((await limiter.consumeVerificationEmail(secret, `fresh-${index}`, office, `office-${index}@example.test`)).accepted, true);
+    }
+    for (let index = 0; index < 40; index += 1) {
+      assert.equal((await limiter.consumeVerificationEmail(secret, `flood-${index}`, office, "victim@example.test")).accepted, false);
+    }
+    const elsewhere = sourceKey("203.0.113.20");
+    for (let index = 0; index < APPLICATION_EMAIL_LIMIT; index += 1) {
+      assert.equal((await limiter.consumeVerificationEmail(secret, `victim-${index}`, elsewhere, "victim@example.test")).accepted, true,
+        "Requests stopped at a throttled address do not spend the recipient's budget");
+    }
   });
 });
