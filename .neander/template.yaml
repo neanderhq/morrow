@@ -29,7 +29,7 @@ included:
   - Manual invitation and reset-link workflow
   - Interview scorecards and manual scheduling
   - Rejection email preview and Neander-managed delivery
-thumbnail: .neander/thumbnail.png
+thumbnail: .neander/screenshots/cover.png
 screenshots:
   - .neander/screenshots/interview-scorecards.png
   - .neander/screenshots/manual-interviews.png

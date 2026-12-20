@@ -1,7 +1,10 @@
-import { GoogleAuth } from "google-auth-library";
+import { createRequire } from "node:module";
 import { authConfiguration, identityRequest, tenantAuth } from "./auth";
+import { validEmail } from "./policy.ts";
 
-const google = new GoogleAuth();
+const requireRuntime = createRequire(`${process.cwd()}/package.json`);
+const firstPublisherPath = "/cloud/auth/first-publisher";
+const publisherAdapter = "/run/secrets/publisher.cjs";
 
 export class PublisherSetupError extends Error {
   readonly status: number;
@@ -15,24 +18,38 @@ function unavailable() {
   return new PublisherSetupError(503, "Publisher verification is temporarily unavailable. Try again in a moment.");
 }
 
-async function firstPublisherEmail() {
-  const address = process.env.NEANDER_AUTH_FIRST_PUBLISHER_URL;
-  if (!address) throw new PublisherSetupError(503, "Publish in Neander before setting up Morrow.");
-  const url = URL.parse(address);
-  const local = url?.protocol === "http:" && ["127.0.0.1", "host.docker.internal"].includes(url.hostname) && Boolean(authConfiguration().emulator);
-  if (!url || (!local && url.protocol !== "https:") || url.pathname !== "/cloud/auth/first-publisher" ||
-      url.username || url.password || url.search || url.hash) throw unavailable();
+async function publishedPublisherEmail(address: string): Promise<unknown> {
+  const endpoint = URL.parse(address);
+  const runtime = URL.parse(process.env.NEANDER_PUBLISHED_RUNTIME_URL ?? "");
+  if (process.env.NEANDER_AUTH_CREDENTIAL_MODE !== "app-pass" ||
+      !runtime || runtime.protocol !== "https:" || runtime.href !== `${runtime.origin}/` ||
+      endpoint?.href !== `${runtime.origin}${firstPublisherPath}`) throw unavailable();
+
   let response: Response;
   try {
-    const token = local ? undefined : await (await google.getIdTokenClient(url.href)).idTokenProvider.fetchIdToken(url.href);
-    response = await fetch(url, { method: "POST", headers: token ? { authorization: `Bearer ${token}` } : undefined,
-      redirect: "error", cache: "no-store", signal: AbortSignal.timeout(8000) });
+    const adapter = requireRuntime(publisherAdapter);
+    response = await adapter.requestFirstPublisher();
   } catch { throw unavailable(); }
   if (response.status === 409) throw new PublisherSetupError(409, "The original publisher needs to verify their account in Neander.");
   if (!response.ok) throw unavailable();
   const body = await response.json().catch(() => null);
-  if (typeof body?.email !== "string") throw unavailable();
-  return body.email as string;
+  return body?.email;
+}
+
+async function previewOwnerEmail(): Promise<unknown> {
+  const helper = process.env.NEANDER_PREVIEW_ACCOUNT_LINK_HELPER;
+  if (!helper?.startsWith("/")) throw unavailable();
+  try {
+    return await requireRuntime(helper).requestPreviewOwner();
+  } catch { throw unavailable(); }
+}
+
+async function firstPublisherEmail() {
+  const address = process.env.NEANDER_AUTH_FIRST_PUBLISHER_URL;
+  const result = address === undefined ? await previewOwnerEmail() : await publishedPublisherEmail(address);
+  const email = typeof result === "string" ? result.trim().toLowerCase() : "";
+  if (!validEmail(email)) throw unavailable();
+  return email;
 }
 
 async function providerRequest(action: string, body: Record<string, unknown>) {

@@ -96,6 +96,15 @@ jobs:
         run: pnpm exec playwright install --with-deps chromium
       - name: Verify the built application and seeded data
         run: pnpm run test:production
+      - name: Compare two clean gallery captures
+        shell: bash
+        run: |
+          gallery_dir=$(mktemp -d "$RUNNER_TEMP/morrow-gallery.XXXXXX")
+          for capture in first second; do
+            rm -rf -- .next
+            MORROW_GALLERY_OUTPUT="$gallery_dir/$capture" pnpm gallery | tee "$gallery_dir/$capture.log"
+          done
+          python3 scripts/check_gallery_replay.py "$gallery_dir"
       - name: Upload runtime security report
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7

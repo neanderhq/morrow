@@ -55,6 +55,19 @@ NEANDER_EMAIL_FROM=recruiting@morrow.test
 Reports/screenshots belong in ignored `.cache/` unless sanitized, reviewed and
 intentionally committed as gallery assets.
 
+## Gallery captures
+
+After the locked dependency install and Playwright Chromium setup, run
+`pnpm gallery` with Docker available. The command builds and starts the
+standalone app against disposable PostgreSQL, Firebase Auth and loopback
+email fixtures, then stops them. The cover and six ordered screenshots go
+directly under `.neander/screenshots/`. Set `MORROW_GALLERY_OUTPUT` to capture
+into a scratch directory.
+
+CI compares two clean captures in manifest order. The application PR must
+carry the hosted cover and screenshots for visual review. The release workflow
+verifies the committed assets from the selected revision.
+
 Passing checks does not prove managed Neon rollout, external delivery, production
 abuse resistance or absence of unknown vulnerabilities. Known limitations remain
 explicit and are not waived by a clean scan.

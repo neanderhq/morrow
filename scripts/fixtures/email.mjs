@@ -50,8 +50,8 @@ export function fixtureSettings(port) {
 }
 
 export async function openEmailFixture({ port = fixturePort, container, reuse = false } = {}) {
-  const endpoint = 'http://127.0.0.1:' + port + '/stats';
   const attempts = async () => {
+    const endpoint = 'http://127.0.0.1:' + port + '/stats';
     if (container) {
       const { stdout } = await exec('docker', ['exec', container, 'node', '-e',
         'fetch(process.argv[1]).then(r => r.text()).then(console.log)', endpoint]);
@@ -76,8 +76,10 @@ export async function openEmailFixture({ port = fixturePort, container, reuse = 
     server = createProvider(createServer, fixtureSender);
     server.listen(port, '127.0.0.1');
     await once(server, 'listening');
+    port = server.address().port;
   }
   return {
+    port,
     attempts,
     async code(email) {
       const message = (await attempts()).findLast(({ body }) =>

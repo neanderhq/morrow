@@ -56,6 +56,13 @@ async function checkEmailAlternatives(browser, payload, subject, body, capture) 
   }
 }
 
+export async function openRejectionPreview(section) {
+  await section.getByRole('button', { name: 'Prepare rejection email' }).press('Enter');
+  const preview = section.getByRole('form', { name: 'Rejection email preview' });
+  await preview.getByLabel('Subject', { exact: true }).waitFor();
+  return preview;
+}
+
 export async function checkRejectionDelivery(browser, origin, password, capture, providerAttempts, restart) {
   const admin = await signIn(browser, origin, 'admin@morrow.test', password);
   const recruiter = await signIn(browser, origin, 'recruiter@morrow.test', password);
@@ -73,15 +80,12 @@ export async function checkRejectionDelivery(browser, origin, password, capture,
     const page = await admin.newPage();
     await page.goto(origin + '/applications/' + APPLICATION);
     const email = page.locator('#rejection-email');
-    const open = email.getByRole('button',{name:'Prepare rejection email'});
-    await open.press('Enter');
-    const preview = email.getByRole('form',{name:'Rejection email preview'});
+    const preview = await openRejectionPreview(email);
     const subjectField = preview.getByLabel('Subject',{exact:true});
-    await subjectField.waitFor();
     await page.waitForFunction(()=>document.activeElement?.id==='rejection-subject');
     await page.keyboard.press('Escape');
     await page.waitForFunction(()=>document.activeElement?.textContent?.trim()==='Prepare rejection email');
-    await open.press('Enter');
+    await openRejectionPreview(email);
     await preview.getByText('alex@candidate.test',{exact:false}).waitFor();
     await subjectField.fill(fixtureSubject);
     const message = preview.getByLabel('Message',{exact:true});
