@@ -23,7 +23,7 @@ async function seedSample(samplePassword: string) {
     console.log('Existing workspace preserved; no accounts, passwords or recruiting records changed.');
   } else {
     const hashed = await hashFixturePassword(samplePassword);
-    await db.query('INSERT INTO workspace (id,name) VALUES ($1,$2)', [workspace,'Morrow Demo']);
+    await db.query('INSERT INTO workspace (id,name) VALUES ($1,$2)', [workspace,'Juniper Studio']);
     for (const [id,name,email,role] of staff) {
       await db.query('INSERT INTO "user" (id,name,email,email_verified) VALUES ($1,$2,$3,true)', [id,name,email]);
       await db.query("INSERT INTO account (id,account_id,provider_id,user_id,password,updated_at) VALUES ($1,$2,'credential',$2,$3,now())", [`${id}-credential`,id,hashed]);
@@ -57,7 +57,7 @@ async function seedSample(samplePassword: string) {
       await db.query(`INSERT INTO audit_event (workspace_id,actor_user_id,action,entity_type,entity_id,details) VALUES ($1,'morrow-demo-admin','application.received','application',$2,$3)`, [workspace,application,JSON.stringify({jobId:jobs[jobIndex][0],jobTitle:jobs[jobIndex][1],applicantName:name,applicantEmail:email})]);
     }
     await db.query('COMMIT');
-    console.log('Seeded Morrow Demo: four staff roles, three jobs, four fictional candidates and five applications. Use your generated DEMO_PASSWORD; no email was sent.');
+    console.log('Seeded Juniper Studio: four staff roles, three jobs, four fictional candidates and five applications. Use your generated DEMO_PASSWORD; no email was sent.');
   }
 }
 

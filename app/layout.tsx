@@ -7,7 +7,7 @@ import "./touch-targets.css";
 import "./family-controls.css";
 import type { ReactNode } from "react";
 export const metadata = {
-  title: "Morrow | Recruiting workspace",
+  title: "Recruiting | Recruiting workspace",
   description: "A private workspace for your recruiting team.",
 };
 export const dynamic = "force-dynamic";

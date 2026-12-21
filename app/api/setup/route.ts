@@ -47,7 +47,7 @@ export async function POST(request: Request) {
     return Response.json({ success: true, message: "Workspace created. Sign in with your new Admin account." }, { status: 201 });
   } catch (error) {
     if (error instanceof PublisherSetupError) return Response.json({ error: error.message }, { status: error.status });
-    return Response.json({ error: "Could not finish setting up Morrow. Request a new sign-in link to try again." }, { status: 503 });
+    return Response.json({ error: "Could not finish setting up Recruiting. Request a new sign-in link to try again." }, { status: 503 });
   }
 }
 
