@@ -89,7 +89,7 @@ async function main() {
         data: { email, password: deniedPassword },
       })).status(), 401);
     }
-    await page.goto(origin.origin); assert.match(await page.title(), /Morrow/);
+    await page.goto(origin.origin); assert.match(await page.title(), /Recruiting/);
     await page.getByLabel('Email address', { exact: true }).fill('admin@morrow.test');
     await page.getByLabel('Password', { exact: true }).fill(password);
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
