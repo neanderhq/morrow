@@ -1,10 +1,10 @@
-# Recruiting
+# Neander Recruiting
 
 An open-source recruiting workspace inspired by Greenhouse. Manage jobs, public
 applications and private candidate pipelines with role-based access for Admins,
 Recruiters, Hiring Managers and Interviewers.
 
-Recruiting is a [Neander](https://neander.ai) template application. Use it as a starting
+Neander Recruiting is a [Neander](https://neander.ai) template application. Use it as a starting
 point, change the code in your own project and deploy through normal Publish.
 The MIT-licensed app is independent of Greenhouse and has no affiliation with it.
 

@@ -1,7 +1,7 @@
 contract_version: 1
 minimum_neander_release: "2026.12.1796554755"
 id: morrow
-title: Recruiting
+title: Neander Recruiting
 description: |
   **A shared recruiting workspace for small hiring teams.**
 
