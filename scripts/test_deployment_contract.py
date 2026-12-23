@@ -10,6 +10,21 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 
+# The first Neander release that accepts each provisioned binding in the recipe (the two
+# base bindings are older than the release listed). Neander's
+# validator is not public, so these were read by running each release's own
+# validate_compose_document on this recipe. Add a row when the recipe gains a binding.
+BINDING_RELEASES = {
+    ('Neon', 'DATABASE_URL', None): '2026.12.1796554755',
+    ('Neander', 'BETTER_AUTH_URL', 'public_origin'): '2026.12.1796554755',
+    ('IdentityPlatform', 'NEANDER_AUTH_FIRST_PUBLISHER_URL', None): '2026.12.1796992714',
+    ('Neander', 'TRUSTED_CLIENT_IP_HEADER', 'client_ip_header'): '2026.12.1797191902',
+    ('IdentityPlatform', 'NEANDER_AUTH_CREDENTIAL_MODE', None): '2026.12.1797358504',
+}
+# The first release whose Preview helper has the call the app's first setup makes.
+PREVIEW_OWNER_CALL = 'requestPreviewOwner'
+PREVIEW_OWNER_RELEASE = '2026.12.1797524831'
+
 
 class DeploymentExamplesTests(unittest.TestCase):
     def test_installed_app_recipe_declares_database_and_email_auth(self):
@@ -17,6 +32,7 @@ class DeploymentExamplesTests(unittest.TestCase):
         requirements = {item['name']: item for item in metadata['environment']}
         self.assertEqual(set(requirements), {
             'DATABASE_URL', 'BETTER_AUTH_URL', 'BETTER_AUTH_SECRET', 'NEANDER_AUTH_FIRST_PUBLISHER_URL',
+            'TRUSTED_CLIENT_IP_HEADER',
             'NEANDER_AUTH_CREDENTIAL_MODE',
         })
         self.assertEqual(metadata['contract_version'], 2)
@@ -38,8 +54,24 @@ class DeploymentExamplesTests(unittest.TestCase):
         })
         self.assertIsNone(requirements['BETTER_AUTH_SECRET']['provider'])
         self.assertEqual(requirements['BETTER_AUTH_SECRET']['generator'], 'opaque-random')
+        # Neander fills this only where its load balancer sets the header; it must stay optional.
+        self.assertEqual(requirements['TRUSTED_CLIENT_IP_HEADER'], {
+            'service': 'web', 'name': 'TRUSTED_CLIENT_IP_HEADER', 'required': False,
+            'source': 'provisioned', 'provider': 'Neander', 'binding': 'client_ip_header',
+        })
         template = yaml.safe_load((ROOT / '.neander/template.yaml').read_text())
         self.assertEqual(template['seed']['command'], ['pnpm', 'run', 'db:seed', '--initial-publish'])
+
+    def test_minimum_release_supports_the_bindings_and_preview_owner_call(self):
+        environment = yaml.safe_load((ROOT / '.neander/compose.yaml').read_text())['x-neander']['environment']
+        provisioned = {(item['provider'], item['name'], item.get('binding')) for item in environment if item['source'] == 'provisioned'}
+        self.assertLessEqual(provisioned, set(BINDING_RELEASES), 'Record the first Neander release that accepts a new binding')
+        self.assertIn(PREVIEW_OWNER_CALL, (ROOT / 'server/publisher.ts').read_text(), 'Update the Preview owner requirement if this call moves')
+        needed = {BINDING_RELEASES[item] for item in provisioned} | {PREVIEW_OWNER_RELEASE}
+        release = lambda value: tuple(int(part) for part in value.split('.'))
+        minimum = yaml.safe_load((ROOT / '.neander/template.yaml').read_text())['minimum_neander_release']
+        self.assertGreaterEqual(release(minimum), max(map(release, needed)))
+        self.assertIn(minimum, (ROOT / 'docs/development.md').read_text())
 
     def test_database_and_auth_recipes_declare_complete_requirements(self):
         examples = list((ROOT / '.neander/blocks').glob('*/.neander/compose.yaml.example'))

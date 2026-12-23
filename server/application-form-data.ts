@@ -1,4 +1,4 @@
-import { applicationSubmissionClientKey, type createRecruitingRateLimiter } from "./application-rate-limit-policy.ts";
+import { applicationSourceKey, applicationSubmissionClientKey, type createRecruitingRateLimiter } from "./application-rate-limit-policy.ts";
 import { MAX_RESUME_BYTES } from "./resume-validation.ts";
 
 // Allow room for form fields and multipart framing alongside a full-size resume.
@@ -26,7 +26,8 @@ export function createApplicationPost<Job, Submission>({
   getClientSecret: () => string;
   limiter: ApplicationLimiter;
   validate: (form: FormData) => Promise<Submission | Response>;
-  verify: (job: Job, submission: Submission, clientKey: string, secret: string) => Promise<Response | undefined>;
+  // sourceKey is the trusted client address key, or null when Neander supplies no trusted address.
+  verify: (job: Job, submission: Submission, clientKey: string, secret: string, sourceKey: string | null) => Promise<Response | undefined>;
   save: (job: Job, submission: Submission) => Promise<Response>;
 }) {
   return async (request: Request, context: ApplicationContext) => {
@@ -41,7 +42,7 @@ export function createApplicationPost<Job, Submission>({
     if (form instanceof Response) return form;
     const submission = await validate(form);
     if (submission instanceof Response) return submission;
-    const verification = await verify(job, submission, clientKey, secret);
+    const verification = await verify(job, submission, clientKey, secret, applicationSourceKey(request.headers, secret));
     if (verification) return verification;
 
     const limit = await limiter.consumeApplicationSubmission(clientKey);

@@ -219,7 +219,7 @@ test("the application route separates invalid and unverified attempts from the f
     };
     counters.set(key, counter);
     return counter;
-  });
+  }, async () => assert.fail("This route sends no verification email"));
   let validations = 0;
   let saves = 0;
   const post = createApplicationPost({

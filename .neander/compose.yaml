@@ -43,6 +43,12 @@ x-neander:
     source: provisioned
     provider: IdentityPlatform
   - service: web
+    name: TRUSTED_CLIENT_IP_HEADER
+    required: false
+    source: provisioned
+    provider: Neander
+    binding: client_ip_header
+  - service: web
     name: NEANDER_AUTH_CREDENTIAL_MODE
     required: false
     source: provisioned
