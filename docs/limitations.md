@@ -38,10 +38,13 @@ A browser identity is free to request, so these limits alone do not stop one
 client that asks for a new identity before each request. When Neander supplies
 the optional trusted client IP binding (`TRUSTED_CLIENT_IP_HEADER`), all browser
 identities from one client address also share thirty verification emails per ten
-minutes. IPv6 addresses count per /64. Only a request that would send a
-verification email spends this budget. Incomplete forms and submissions with a
-delivered code do not, so applicants behind one address can still submit their
-codes after the address has used it. Neander's load balancer sets this header and
+minutes. IPv6 addresses count per /64. Only a request that passes all three
+limits spends the address and recipient budgets: they are reserved together, and
+a denial by either spends neither. Requests for a recipient who is already at the
+limit therefore leave the address's budget for its other applicants. Incomplete
+forms and submissions with a delivered code spend neither budget, so applicants
+behind one address can still submit their codes after the address has used its
+budget. Neander's load balancer sets this header and
 replaces any value the client sends. Morrow never reads `X-Forwarded-For` for
 application limits.
 

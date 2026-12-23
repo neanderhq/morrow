@@ -6,8 +6,9 @@ import { makePdf } from './fixtures/resume.mjs';
 
 // Stands in for the header Neander's load balancer sets; the binding names it.
 export const TRUSTED_FIXTURE_HEADER = 'X-Morrow-Fixture-Client-IP';
-// APPLICATION_SOURCE_EMAIL_LIMIT in server/application-rate-limit-policy.ts.
+// APPLICATION_SOURCE_EMAIL_LIMIT and APPLICATION_EMAIL_LIMIT in server/application-rate-limit-policy.ts.
 const SOURCE_EMAILS = 30;
+const RECIPIENT_EMAILS = 5;
 const hex = () => randomUUID().slice(0, 4);
 
 export async function checkTrustedClientSource(origin, jobId, mailbox) {
@@ -62,6 +63,20 @@ export async function checkTrustedClientSource(origin, jobId, mailbox) {
   assert.equal((await (await applicant(`198.51.100.${randomInt(1, 255)}`))(application(`source-other-${randomUUID()}@candidate.test`))).status, 202,
     'Another client address keeps its own budget');
 
+  // A recipient at the limit denies the request, so nothing is sent and the network keeps its whole budget.
+  const capped = `source-capped-${randomUUID()}@candidate.test`;
+  const cappedNetwork = `2001:db8:${hex()}:${hex()}`;
+  for (let index = 1; index <= RECIPIENT_EMAILS; index += 1) {
+    assert.equal((await (await applicant(`2001:db8:${hex()}:${hex()}::1`))(application(capped))).status, 202);
+  }
+  const denied = await Promise.all(Array.from({ length: SOURCE_EMAILS }, async (_, index) =>
+    (await (await applicant(`${cappedNetwork}::${(index + 1).toString(16)}`))(application(capped))).status));
+  assert.deepEqual(new Set(denied), new Set([429]));
+  const afterCapped = await Promise.all(Array.from({ length: SOURCE_EMAILS + 1 }, async (_, index) =>
+    (await (await applicant(`${cappedNetwork}::${(index + 1).toString(16)}`))(application(`source-after-${index}-${randomUUID()}@candidate.test`))).status));
+  assert.deepEqual([202, 429].map((status) => afterCapped.filter((item) => item === status).length), [SOURCE_EMAILS, 1],
+    'Requests for a capped recipient do not spend the address budget, and concurrent requests cannot exceed it');
+
   const signIn = (address) => fetch(new URL('/api/auth/sign-in/email', origin), {
     method: 'POST',
     headers: { ...headers(address), 'content-type': 'application/json' },
@@ -72,5 +87,5 @@ export async function checkTrustedClientSource(origin, jobId, mailbox) {
   for (let attempt = 0; attempt < 4; attempt += 1) statuses.push((await signIn(loginSource)).status);
   assert.deepEqual(statuses, [401, 401, 401, 429], 'Changing X-Forwarded-For does not reset the sign-in limit');
   assert.equal((await signIn(`2001:db8:${hex()}:${hex()}::1`)).status, 401, 'Another client address can still sign in');
-  console.log('PASS: Trusted client address email budget for fresh browser identities and one IPv6 /64, submissions after a code burst, and staff sign-in.');
+  console.log('PASS: Trusted client address email budget for fresh browser identities and one IPv6 /64, submissions after a code burst, a capped recipient, and staff sign-in.');
 }

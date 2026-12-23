@@ -20,10 +20,15 @@ old hash. Previously issued password reset links retain their expiry and can
 set the new password once through Firebase. The optional
 `TRUSTED_CLIENT_IP_HEADER` binding names the header Neander's load balancer sets
 to the connecting address. Application limits read no other address header, and
-staff sign-in prefers it; see [limitations](limitations.md). Neander releases
-before 2026.12.1797191902 reject this binding, which sets the template's minimum
-release. Use separately scoped preview, published and
-verification services.
+staff sign-in prefers it; see [limitations](limitations.md). Use separately scoped
+preview, published and verification services.
+
+The template's minimum Neander release is 2026.12.1797524831. Releases before
+2026.12.1797358504 reject the `NEANDER_AUTH_CREDENTIAL_MODE` binding, so neither
+Preview nor Publish starts. Releases before 2026.12.1797524831 accept the recipe,
+but their Preview cannot confirm the project owner for first setup.
+`scripts/test_deployment_contract.py` checks the minimum against each binding.
+
 Never point a local test at a deployed app's database or native auth tenant.
 
 Run the tracked migration recipe on any fixture database before starting the

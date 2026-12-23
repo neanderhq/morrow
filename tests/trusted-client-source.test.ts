@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { APPLICATION_CLIENT_ID_COOKIE, APPLICATION_EMAIL_LIMIT, APPLICATION_EMAIL_WINDOW_MS, APPLICATION_SOURCE_EMAIL_LIMIT, applicationSourceKey, createRecruitingRateLimiter, issueApplicationClientIdentity } from "../server/application-rate-limit-policy.ts";
+import { APPLICATION_CLIENT_ID_COOKIE, APPLICATION_EMAIL_LIMIT, APPLICATION_EMAIL_WINDOW_MS, APPLICATION_SOURCE_EMAIL_LIMIT, applicationSourceKey, createRecruitingRateLimiter, issueApplicationClientIdentity, type RecordRequest } from "../server/application-rate-limit-policy.ts";
 import { applicationRateLimitResponse, createApplicationPost } from "../server/application-form-data.ts";
 import { issueApplicationEmailCode, verifyApplicationEmailCode } from "../server/application-email-code.ts";
 import { trustedClientSource } from "../server/client-source.ts";
@@ -58,13 +58,23 @@ test("source keys are secret-scoped and need both the binding and a secret", asy
   await withTrustedHeader(undefined, () => assert.equal(applicationSourceKey(headers, "first-secret"), null));
 });
 
+// Stands in for the database: a denied reservation restores the counters, as a rollback does.
 function countingLimiter() {
   const counters = new Map<string, { requestCount: number; windowStartedAt: Date }>();
-  return createRecruitingRateLimiter(async (key, _limit, _windowMs, now) => {
+  const record: RecordRequest = async (key, _limit, _windowMs, now) => {
     const previous = counters.get(key);
     const counter = { requestCount: (previous?.requestCount ?? 0) + 1, windowStartedAt: previous?.windowStartedAt ?? now };
     counters.set(key, counter);
     return counter;
+  };
+  return createRecruitingRateLimiter(record, async (reserve) => {
+    const before = new Map(counters);
+    const limit = await reserve(record);
+    if (!limit.accepted) {
+      counters.clear();
+      for (const [key, counter] of before) counters.set(key, counter);
+    }
+    return limit;
   });
 }
 
@@ -148,13 +158,7 @@ test("applicants behind one trusted address who all request codes first can all 
 
 test("the address budget sits between the browser and recipient email budgets", async () => {
   const secret = "source-budget-order-test";
-  const sourceCharges: number[] = [];
-  const counts = new Map<string, number>();
-  const limiter = createRecruitingRateLimiter(async (key, requestLimit, _windowMs, now) => {
-    counts.set(key, (counts.get(key) ?? 0) + 1);
-    if (requestLimit === APPLICATION_SOURCE_EMAIL_LIMIT) sourceCharges.push(counts.get(key) ?? 0);
-    return { requestCount: counts.get(key) ?? 0, windowStartedAt: now };
-  });
+  const limiter = countingLimiter();
   const sourceKey = (address: string) => applicationSourceKey(new Headers({ [HEADER]: address }), secret);
   await withTrustedHeader(HEADER, async () => {
     const office = sourceKey("198.51.100.9");
@@ -162,10 +166,9 @@ test("the address budget sits between the browser and recipient email budgets", 
     for (let index = 0; index < 25; index += 1) {
       await limiter.consumeVerificationEmail(secret, "one-browser", office, `applicant-${index}@example.test`);
     }
-    assert.equal(sourceCharges.length, APPLICATION_EMAIL_LIMIT, "A browser over its own email budget does not spend its network's");
-
     for (let index = APPLICATION_EMAIL_LIMIT; index < APPLICATION_SOURCE_EMAIL_LIMIT; index += 1) {
-      assert.equal((await limiter.consumeVerificationEmail(secret, `fresh-${index}`, office, `office-${index}@example.test`)).accepted, true);
+      assert.equal((await limiter.consumeVerificationEmail(secret, `fresh-${index}`, office, `office-${index}@example.test`)).accepted, true,
+        "A browser over its own email budget does not spend its network's");
     }
     for (let index = 0; index < 40; index += 1) {
       assert.equal((await limiter.consumeVerificationEmail(secret, `flood-${index}`, office, "victim@example.test")).accepted, false);
@@ -176,4 +179,21 @@ test("the address budget sits between the browser and recipient email budgets", 
         "Requests stopped at a throttled address do not spend the recipient's budget");
     }
   });
+});
+
+test("requests for a recipient at the limit do not spend the client address budget", async () => {
+  const secret = "capped-recipient-test";
+  const limiter = countingLimiter();
+  const send = (browser: string, source: string, recipient: string) => limiter.consumeVerificationEmail(secret, browser, source, recipient);
+  for (let index = 0; index < APPLICATION_EMAIL_LIMIT; index += 1) {
+    assert.equal((await send(`first-${index}`, "first-network", "capped@example.test")).accepted, true);
+  }
+  for (let index = 0; index < APPLICATION_SOURCE_EMAIL_LIMIT; index += 1) {
+    assert.equal((await send(`capped-${index}`, "office-network", "capped@example.test")).accepted, false);
+  }
+  for (let index = 0; index < APPLICATION_SOURCE_EMAIL_LIMIT; index += 1) {
+    assert.equal((await send(`office-${index}`, "office-network", `office-${index}@example.test`)).accepted, true,
+      "The network keeps its whole budget after thirty denied requests");
+  }
+  assert.equal((await send("one-more", "office-network", "one-more@example.test")).accepted, false);
 });

@@ -56,20 +56,27 @@ export function shouldAcceptApplicationSubmission(requestCount: number) {
   return requestCount <= APPLICATION_SUBMISSION_LIMIT;
 }
 
-type RecordRequest = (
+export type RecordRequest = (
   clientKeyHash: string,
   requestLimit: number,
   windowMs: number,
   now: Date,
 ) => Promise<{ requestCount: number; windowStartedAt: Date }>;
+export type RequestLimit = { accepted: boolean; retryAfterSeconds: number };
+// Runs reserve in one transaction. Nothing it recorded is kept unless its result is accepted.
+export type ReserveTogether = (reserve: (recordRequest: RecordRequest) => Promise<RequestLimit>) => Promise<RequestLimit>;
 
-export function createRecruitingRateLimiter(recordRequest: RecordRequest) {
-  async function consumeRecruitingRequest(clientKeyHash: string, requestLimit: number, windowMs: number, now = new Date()) {
-    const limit = await recordRequest(clientKeyHash, requestLimit, windowMs, now);
-    return {
-      accepted: limit.requestCount <= requestLimit,
-      retryAfterSeconds: Math.max(1, Math.ceil((limit.windowStartedAt.getTime() + windowMs - now.getTime()) / 1000)),
-    };
+async function consume(recordRequest: RecordRequest, keyHash: string, requestLimit: number, windowMs: number, now = new Date()): Promise<RequestLimit> {
+  const limit = await recordRequest(keyHash, requestLimit, windowMs, now);
+  return {
+    accepted: limit.requestCount <= requestLimit,
+    retryAfterSeconds: Math.max(1, Math.ceil((limit.windowStartedAt.getTime() + windowMs - now.getTime()) / 1000)),
+  };
+}
+
+export function createRecruitingRateLimiter(recordRequest: RecordRequest, reserveTogether: ReserveTogether) {
+  function consumeRecruitingRequest(clientKeyHash: string, requestLimit: number, windowMs: number, now?: Date) {
+    return consume(recordRequest, clientKeyHash, requestLimit, windowMs, now);
   }
 
   return {
@@ -79,21 +86,22 @@ export function createRecruitingRateLimiter(recordRequest: RecordRequest) {
       return consumeRecruitingRequest(attemptKeyHash, APPLICATION_ATTEMPT_LIMIT, APPLICATION_SUBMISSION_WINDOW_MS);
     },
     // Separate budgets leave unrelated applicants able to apply. The browser is charged first, so one
-    // browser over its own budget cannot spend its network's; the client address next, so fresh
-    // identities from one address stop before they spend other people's recipient budgets.
+    // browser over its own budget cannot spend its network's. The client address and recipient are then
+    // reserved together: a denial by either sends no email, so it must not spend the other's budget.
+    // Always reserve the address before the recipient; one lock order keeps concurrent requests from deadlocking.
     async consumeVerificationEmail(secret: string, clientKeyHash: string, sourceKeyHash: string | null, recipient: string) {
-      const budgets = [
-        ["browser", clientKeyHash, APPLICATION_EMAIL_LIMIT],
-        ["source", sourceKeyHash, APPLICATION_SOURCE_EMAIL_LIMIT],
-        ["recipient", recipient, APPLICATION_EMAIL_LIMIT],
-      ] as const;
-      for (const [kind, value, requestLimit] of budgets) {
-        if (!value) continue;
-        const key = createHmac("sha256", secret).update(`application-email-mail:v1:${kind}:${value}`).digest("hex");
-        const limit = await consumeRecruitingRequest(key, requestLimit, APPLICATION_EMAIL_WINDOW_MS);
-        if (!limit.accepted) return limit;
-      }
-      return { accepted: true, retryAfterSeconds: 0 };
+      const charge = (record: RecordRequest, kind: "browser" | "source" | "recipient", value: string, requestLimit: number) =>
+        consume(record, createHmac("sha256", secret).update(`application-email-mail:v1:${kind}:${value}`).digest("hex"), requestLimit, APPLICATION_EMAIL_WINDOW_MS);
+
+      const browser = await charge(recordRequest, "browser", clientKeyHash, APPLICATION_EMAIL_LIMIT);
+      if (!browser.accepted) return browser;
+      return reserveTogether(async (record) => {
+        if (sourceKeyHash) {
+          const source = await charge(record, "source", sourceKeyHash, APPLICATION_SOURCE_EMAIL_LIMIT);
+          if (!source.accepted) return source;
+        }
+        return charge(record, "recipient", recipient, APPLICATION_EMAIL_LIMIT);
+      });
     },
     consumeApplicationSubmission(clientKeyHash: string, now?: Date) {
       return consumeRecruitingRequest(clientKeyHash, APPLICATION_SUBMISSION_LIMIT, APPLICATION_SUBMISSION_WINDOW_MS, now);
