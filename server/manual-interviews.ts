@@ -85,7 +85,7 @@ export async function changeInterview(scope: ApplicationWorkspace, body: Record<
         eq(interviews.status, "scheduled"), ne(interviews.id, id), lt(interviews.scheduledAt, details.endsAt),
         or(gt(interviews.endsAt, details.scheduledAt), and(isNull(interviews.endsAt), gt(interviews.scheduledAt, details.scheduledAt))),
       )).limit(1);
-      if (conflict) return problem("This interviewer already has a Morrow booking in that time range.", 409);
+      if (conflict) return problem("This interviewer already has a Neander Recruiting booking in that time range.", 409);
       if (existing) {
         await tx.update(interviews).set({ ...details, revision: existing.revision + 1 }).where(byId);
       } else {

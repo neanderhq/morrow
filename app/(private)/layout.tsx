@@ -12,7 +12,7 @@ export default async function PrivateLayout({ children }: { children: ReactNode 
   const member = await getMember();
   if (!member) redirect("/login");
 
-  const brand = <span><span data-ui="brand-mark" aria-hidden="true"><ProductIcon /></span><span data-ui="brand-name">Morrow</span></span>;
+  const brand = <span><span data-ui="brand-mark" aria-hidden="true"><ProductIcon /></span><span data-ui="brand-name">Neander Recruiting</span></span>;
   const destinations = <WorkspaceNavigation isAdmin={member.role === "admin"} />;
   return <div className="min-h-screen flex">
     <Sidebar brand={brand}>{destinations}</Sidebar>

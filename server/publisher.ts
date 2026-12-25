@@ -78,6 +78,6 @@ export async function enrollPublisher(email: string, password: string, code: str
     throw usePublisherEmail();
   }
   const updated = await providerRequest("update", { idToken: body.idToken, password, returnSecureToken: true });
-  if (!updated.ok) throw new PublisherSetupError(401, "Request a new sign-in link to finish setting up Morrow.");
+  if (!updated.ok) throw new PublisherSetupError(401, "Request a new sign-in link to finish setting up Neander Recruiting.");
   return token.uid;
 }
