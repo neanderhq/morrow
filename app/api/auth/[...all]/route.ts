@@ -4,6 +4,7 @@ import { and, eq } from "drizzle-orm";
 import { authenticateStaff, endSession, startSession } from "../../../../server/auth";
 import { invalidLoginResponse } from "../../../../server/auth-feedback";
 import { consumeRecruitingRequest } from "../../../../server/application-rate-limit";
+import { trustedClientSource } from "../../../../server/client-source";
 import { getDb } from "../../../../server/db";
 import { sameOrigin } from "../../../../server/http";
 import { validEmail, validPassword } from "../../../../server/policy";
@@ -38,8 +39,10 @@ export async function POST(request: Request) {
   const email = typeof body?.email === "string" ? body.email.trim().toLowerCase() : "";
   const password = typeof body?.password === "string" ? body.password : "";
   try {
-    const address = request.headers.get("x-forwarded-for")?.split(",", 1)[0]?.trim() ?? "";
-    const clientKey = createHash("sha256").update("morrow:staff-login:").update(isIP(address) ? address : "unknown").digest("hex");
+    // Without Neander's trusted client address this keeps the earlier X-Forwarded-For key.
+    const forwarded = request.headers.get("x-forwarded-for")?.split(",", 1)[0]?.trim() ?? "";
+    const source = trustedClientSource(request.headers) ?? (isIP(forwarded) ? forwarded : "unknown");
+    const clientKey = createHash("sha256").update("morrow:staff-login:").update(source).digest("hex");
     const limit = await consumeRecruitingRequest(clientKey, 3, 10_000);
     if (!limit.accepted) {
       return Response.json({ message: "Too many sign-in attempts. Wait a few seconds and try again." }, {
