@@ -1,5 +1,5 @@
-import { and, eq, sql } from "drizzle-orm";
-import { getMember } from "../../../../../server/access";
+import { and, eq } from "drizzle-orm";
+import { authorizeStaffMembershipChange, getMember } from "../../../../../server/access";
 import { getDb } from "../../../../../server/db";
 import { forbidden, sameOrigin, unauthorized } from "../../../../../server/http";
 import { auditEvents, memberships, session } from "../../../../../server/schema";
@@ -13,7 +13,8 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
   const { id } = await context.params;
   const db = getDb();
   const failure = await db.transaction(async (tx) => {
-    await tx.execute(sql`select pg_advisory_xact_lock(hashtext('recruiting_admin_membership_changes'))`);
+    const denied = await authorizeStaffMembershipChange(tx, member);
+    if (denied) return denied;
     const [target] = await tx.select().from(memberships).where(and(
       eq(memberships.id, id), eq(memberships.workspaceId, member.workspaceId),
     )).limit(1);

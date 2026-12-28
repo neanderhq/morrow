@@ -1,5 +1,5 @@
 import { and, eq, ne, sql } from "drizzle-orm";
-import { getMember } from "../../../../../server/access";
+import { authorizeStaffMembershipChange, getMember } from "../../../../../server/access";
 import { getDb } from "../../../../../server/db";
 import { forbidden, sameOrigin, unauthorized } from "../../../../../server/http";
 import { validRole } from "../../../../../server/security";
@@ -17,7 +17,8 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
   if (!validRole(role)) return Response.json({ error: "Choose a valid staff role." }, { status: 400 });
   const db = getDb();
   const failure = await db.transaction(async (tx) => {
-    await tx.execute(sql`select pg_advisory_xact_lock(hashtext('recruiting_admin_membership_changes'))`);
+    const denied = await authorizeStaffMembershipChange(tx, member);
+    if (denied) return denied;
     const [target] = await tx.select().from(memberships).where(and(
       eq(memberships.id, id), eq(memberships.workspaceId, member.workspaceId),
     )).limit(1);
