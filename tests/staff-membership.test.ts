@@ -18,12 +18,14 @@ const membershipsAtLock = {
 
 function membershipFixture(action: string, actorAtLock: (typeof membershipsAtLock)[keyof typeof membershipsAtLock]) {
   const writes: string[] = [];
+  const actorReads: string[] = [];
   let phase: "initial" | "transaction" | "locked" | "committed" = "initial";
   const client = {
     async query({ text }: { text: string }, params: unknown[]) {
       if (text.startsWith('select ') && text.includes('inner join "workspace"')) {
         assert.equal(phase, "initial");
         assert.deepEqual(params, [actorId, true, 1]);
+        actorReads.push(phase);
         return { rows: [[actorId, "Fixture Admin", "admin@example.test", "admin", workspaceId, "Fixture Workspace"]] };
       }
       if (text === "begin") {
@@ -43,15 +45,23 @@ function membershipFixture(action: string, actorAtLock: (typeof membershipsAtLoc
       if (text === "rollback") return { rows: [] };
       assert.equal(phase, "locked");
       if (text.startsWith('select ') && text.includes('from "workspace_member"')) {
+        if (text.startsWith('select count(*)::int ')) {
+          assert.deepEqual(params, action === "role"
+            ? [workspaceId, "admin", true, targetUserId]
+            : [workspaceId, "admin", true]);
+          return { rows: [[action === "role" ? 1 : 2]] };
+        }
         if (text.includes('"workspace_member"."user_id" =')) {
           assert.match(text, /"workspace_member"\."workspace_id" = \$2/);
           assert.match(text, /"workspace_member"\."active" = \$3/);
           assert.deepEqual(params, [actorId, workspaceId, true, 1]);
+          // The locked read sees the current membership, independently of the initial session lookup.
+          actorReads.push(phase);
           return { rows: actorAtLock.active ? [[actorAtLock.role]] : [] };
         }
         assert.deepEqual(params, [targetId, workspaceId, 1]);
         const timestamp = "2026-01-01T00:00:00.000Z";
-        return { rows: [[targetId, workspaceId, targetUserId, "recruiter", action !== "reactivate", timestamp, timestamp]] };
+        return { rows: [[targetId, workspaceId, targetUserId, "admin", action !== "reactivate", timestamp, timestamp]] };
       }
       if (text.startsWith('update "workspace_member"')) {
         assert.equal(params[0], action === "role" ? "interviewer" : action === "reactivate");
@@ -70,7 +80,7 @@ function membershipFixture(action: string, actorAtLock: (typeof membershipsAtLoc
       return { rows: [] };
     },
   };
-  return { client: client as unknown as Client, writes };
+  return { client: client as unknown as Client, writes, actorReads };
 }
 
 let fixture: ReturnType<typeof membershipFixture>;
@@ -119,6 +129,7 @@ test("staff membership routes require an active Admin after acquiring the transa
           body: action === "role" ? JSON.stringify({ role: "interviewer" }) : undefined,
         });
         const response = await handler(request, { params: Promise.resolve({ id: targetId }) });
+        assert.deepEqual(fixture.actorReads, ["initial", "locked"]);
         if (state === "authorized") {
           assert.equal(response.status, 200);
           assert.deepEqual(fixture.writes, action === "role"
