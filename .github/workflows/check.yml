@@ -91,6 +91,10 @@ jobs:
           --output "$RUNNER_TEMP/image-security.json" "$NEANDER_TEMPLATE_IMAGE"
       - run: python3 scripts/test_entrypoint.py
       - run: node .neander/migrate.mjs
+      - name: Verify staff authorization at the PostgreSQL commit boundary
+        env:
+          MORROW_TEST_STAFF_POSTGRES: '1'
+        run: node --experimental-strip-types --test tests/staff-membership.test.ts
       - run: pnpm run db:seed
       - name: Install Chromium for real browser checks
         run: pnpm exec playwright install --with-deps chromium

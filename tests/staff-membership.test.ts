@@ -2,8 +2,9 @@ import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
 import { extname } from "node:path";
 import test from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import { drizzle } from "drizzle-orm/node-postgres";
-import type { Client } from "pg";
+import { Client } from "pg";
 
 const origin = "http://localhost:3000";
 const workspaceId = "00000000-0000-4000-8000-000000000001";
@@ -83,9 +84,85 @@ function membershipFixture(action: string, actorAtLock: (typeof membershipsAtLoc
   return { client: client as unknown as Client, writes, actorReads };
 }
 
-let fixture: ReturnType<typeof membershipFixture>;
-export const getDb = () => drizzle({ client: fixture.client });
+let routeClient: Client;
+export const getDb = () => drizzle({ client: routeClient });
 export const getSessionUserId = async () => actorId;
+
+async function checkPostgresCommitBoundary(deactivate: (request: Request, context: { params: Promise<{ id: string }> }) => Promise<Response>) {
+  const otherAdminId = "staff-fixture-other-admin";
+  const connectionString = process.env.NEANDER_TEMPLATE_TEST_DATABASE_URL;
+  assert.ok(connectionString, "Select a disposable test database");
+  assert.equal(connectionString, process.env.DATABASE_URL);
+  assert.ok(["localhost", "127.0.0.1", "[::1]"].includes(new URL(connectionString).hostname));
+  const options = { connectionString, connectionTimeoutMillis: 5000, statement_timeout: 15000 };
+  const fixtureDb = new Client(options);
+  const requestDb = new Client(options);
+  let seeded = false;
+  let response: Promise<Response> | undefined;
+
+  const snapshot = async () => ({
+    target: (await fixtureDb.query("SELECT * FROM workspace_member WHERE id = $1", [targetId])).rows,
+    sessions: (await fixtureDb.query('SELECT * FROM "session" WHERE user_id IN ($1, $2) ORDER BY id', [actorId, targetUserId])).rows,
+    audit: (await fixtureDb.query("SELECT * FROM audit_event WHERE workspace_id = $1 ORDER BY id", [workspaceId])).rows,
+  });
+
+  try {
+    await fixtureDb.connect();
+    await requestDb.connect();
+    routeClient = requestDb;
+    await fixtureDb.query("BEGIN");
+    assert.equal((await fixtureDb.query("SELECT id FROM workspace LIMIT 1")).rowCount, 0, "Use a clean disposable database");
+    await fixtureDb.query("INSERT INTO workspace (id, name) VALUES ($1, 'Staff regression fixture')", [workspaceId]);
+    await fixtureDb.query(`INSERT INTO "user" (id, name, email) VALUES
+      ($1, 'Fixture Actor', 'fixture-actor@example.test'), ($2, 'Fixture Target', 'fixture-target@example.test'),
+      ($3, 'Fixture Admin', 'fixture-other-admin@example.test')`, [actorId, targetUserId, otherAdminId]);
+    await fixtureDb.query(`INSERT INTO workspace_member (workspace_id, user_id, role, id) VALUES
+      ($1, $2, 'admin', gen_random_uuid()), ($1, $3, 'interviewer', $4), ($1, $5, 'admin', gen_random_uuid())`,
+    [workspaceId, actorId, targetUserId, targetId, otherAdminId]);
+    await fixtureDb.query(`INSERT INTO "session" (id, token, user_id, expires_at, updated_at) VALUES
+      ('staff-fixture-actor', 'fixture-actor-token', $1, now() + interval '1 hour', now()),
+      ('staff-fixture-target', 'fixture-target-token', $2, now() + interval '1 hour', now())`, [actorId, targetUserId]);
+    await fixtureDb.query("COMMIT");
+    seeded = true;
+    const before = await snapshot();
+    const { rows: [{ pid }] } = await requestDb.query<{ pid: number }>("SELECT pg_backend_pid() AS pid");
+
+    await fixtureDb.query("BEGIN");
+    await fixtureDb.query("SELECT pg_advisory_xact_lock(hashtext('recruiting_admin_membership_changes'))");
+    response = deactivate(new Request(`${origin}/api/staff/${targetId}/deactivate`, {
+      method: "POST", headers: { origin },
+    }), { params: Promise.resolve({ id: targetId }) });
+    void response.catch(() => {});
+    // Observe a real lock wait before committing the fixture's role change.
+    const deadline = performance.now() + 10000;
+    for (;;) {
+      const { rows: [{ waiting }] } = await fixtureDb.query<{ waiting: boolean }>(
+        "SELECT pg_backend_pid() = ANY(pg_blocking_pids($1)) AS waiting", [pid],
+      );
+      if (waiting) break;
+      assert.ok(performance.now() < deadline, "Expected the route transaction to wait on the fixture lock");
+      await delay(25);
+    }
+    assert.equal((await fixtureDb.query("UPDATE workspace_member SET role = 'recruiter' WHERE workspace_id = $1 AND user_id = $2", [workspaceId, actorId])).rowCount, 1);
+    await fixtureDb.query("COMMIT");
+
+    assert.equal((await response).status, 403);
+    assert.deepEqual(await snapshot(), before);
+    assert.deepEqual((await fixtureDb.query("SELECT role, active FROM workspace_member WHERE workspace_id = $1 AND user_id = $2", [workspaceId, actorId])).rows,
+      [{ role: "recruiter", active: true }]);
+  } finally {
+    try {
+      await fixtureDb.query("ROLLBACK").catch(() => {});
+      await response?.catch(() => {});
+      if (seeded) {
+        await fixtureDb.query("DELETE FROM workspace WHERE id = $1", [workspaceId]);
+        await fixtureDb.query('DELETE FROM "user" WHERE id IN ($1, $2, $3)', [actorId, targetUserId, otherAdminId]);
+      }
+    } finally {
+      await Promise.all([fixtureDb.end(), requestDb.end()]);
+    }
+  }
+}
 
 test("staff membership routes require an active Admin after acquiring the transaction lock", async (t) => {
   const previousOrigin = process.env.BETTER_AUTH_URL;
@@ -122,7 +199,8 @@ test("staff membership routes require an active Admin after acquiring the transa
   for (const [action, handler] of Object.entries(handlers)) {
     for (const [state, actorAtLock] of Object.entries(membershipsAtLock)) {
       await t.test(`${action} with ${state} actor at the lock`, async () => {
-        fixture = membershipFixture(action, actorAtLock);
+        const fixture = membershipFixture(action, actorAtLock);
+        routeClient = fixture.client;
         const request = new Request(`${origin}/api/staff/${targetId}/${action}`, {
           method: action === "role" ? "PATCH" : "POST",
           headers: { origin, "content-type": "application/json" },
@@ -141,5 +219,10 @@ test("staff membership routes require an active Admin after acquiring the transa
         }
       });
     }
+  }
+  if (process.env.MORROW_TEST_STAFF_POSTGRES === "1") {
+    await t.test("PostgreSQL rejects staff deactivation after a committed Admin revocation", async () => {
+      await checkPostgresCommitBoundary(handlers.deactivate);
+    });
   }
 });
