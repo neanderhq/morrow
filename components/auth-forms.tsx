@@ -10,7 +10,6 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { AuthLinks, authSubmitClass } from "./auth-frame";
-import { resetCompletionFeedback } from "../server/reset-feedback";
 import { copyTextToClipboard } from "@/lib/copy-to-clipboard";
 
 type MessageState = { type: "error" | "success"; text: string } | null;
@@ -118,10 +117,38 @@ export function LoginForm() {
   return <form ref={form} action={submit} className="grid gap-5">
     {setupComplete && <Message value={{ type: "success", text: "Workspace created. Sign in with your new Admin account." }} />}
     <Field id="email" label="Email address" type="email" autoComplete="email" />
-    <Field id="password" label="Password" type="password" autoComplete="current-password" />
+    <div className="relative"><Field id="password" label="Password" type="password" autoComplete="current-password" /><Link href="/forgot-password" className="absolute right-0 top-0 text-xs font-medium leading-4 text-muted-foreground underline-offset-4 hover:text-foreground hover:underline focus-visible:text-foreground focus-visible:underline">Forgot password?</Link></div>
     <Message value={message} />
     <Button type="submit" disabled={busy} className={authSubmitClass}>{busy && <LoaderCircle className="animate-spin" />}Sign in</Button>
-    <AuthLinks inForm><p className="text-center text-sm leading-6 text-muted-foreground">Forgot your password? Ask your workspace Admin to create a secure reset link. Your Admin shares the reset link with you.</p></AuthLinks>
+  </form>;
+}
+
+export function ForgotPasswordForm() {
+  const [message, setMessage] = useState<MessageState>(null);
+  const [busy, setBusy] = useState(false);
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const email = String(new FormData(event.currentTarget).get("email") ?? "").trim();
+    setBusy(true);
+    setMessage(null);
+    try {
+      const response = await fetch("/api/auth/forgot-password", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email }) });
+      const result = await response.json().catch(() => ({}));
+      setMessage(response.ok
+        ? { type: "success", text: `If ${email} belongs to an account, a link is on its way. It works once and for one hour. Look in your spam folder too.` }
+        : { type: "error", text: result.message ?? "The link could not be sent. Try again." });
+    } catch {
+      setMessage({ type: "error", text: "The workspace could not be reached. Check your connection and try again." });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <form method="post" onSubmit={submit} className="grid gap-5">
+    <Field id="email" label="Email address" type="email" autoComplete="username" />
+    <Message value={message} focusMessage />
+    <Button type="submit" disabled={busy} className={authSubmitClass}>{busy && <LoaderCircle className="animate-spin" />}{message?.type === "success" ? "Send again" : "Send link"}</Button>
   </form>;
 }
 
@@ -145,47 +172,41 @@ export function InviteAcceptForm({ token, email }: { token: string; email: strin
 }
 
 export function ResetPasswordForm({ token }: { token?: string }) {
+  const router = useRouter();
   const [message, setMessage] = useState<MessageState>(null);
-  const [confirmation, setConfirmation] = useState("");
-  const [logoutWarning, setLogoutWarning] = useState("");
+  const [saved, setSaved] = useState(false);
   const [busy, setBusy] = useState(false);
 
-  async function submit(formData: FormData) {
-    const password = String(formData.get("password") ?? "");
-    const confirm = String(formData.get("confirm") ?? "");
-    if (!token) return setMessage({ type: "error", text: "This reset link is missing its token. Ask your Admin for a new link." });
-    if (password !== confirm) return setMessage({ type: "error", text: "The passwords do not match." });
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    const password = String(form.get("password") ?? "");
+    if (!token) return setMessage({ type: "error", text: "This link is not complete. Request a new one." });
+    if (password !== form.get("confirm")) return setMessage({ type: "error", text: "The passwords do not match." });
     setBusy(true);
     setMessage(null);
-    setConfirmation("");
-    setLogoutWarning("");
     try {
       const response = await fetch("/api/auth/reset-password", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ token, newPassword: password }) });
       const result = await response.json().catch(() => ({}));
-      if (!response.ok) {
-        setMessage({ type: "error", text: result.message ?? "Reset link is invalid or expired. Ask your Admin for a new one." });
-        setBusy(false);
+      if (!response.ok) setMessage({ type: "error", text: result.message ?? "This link was used already or is too old. Request a new one." });
+      else if (result.signedIn) {
+        router.push("/dashboard");
+        router.refresh();
         return;
-      }
+      } else setSaved(true);
     } catch {
-      setMessage({ type: "error", text: "The password could not be reset. Check your connection and try again." });
-      setBusy(false);
-      return;
+      setMessage({ type: "error", text: "The password could not be saved. Check your connection and try again." });
     }
-    let loggedOut = false;
-    try {
-      const response = await fetch("/api/auth/sign-out", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ disableRedirect: true }) });
-      loggedOut = response.ok;
-    } catch {
-      loggedOut = false;
-    }
-    const feedback = resetCompletionFeedback(loggedOut);
-    setConfirmation(feedback.confirmation);
-    setLogoutWarning(feedback.logoutWarning ?? "");
     setBusy(false);
   }
 
-  return <form action={submit} className="grid gap-5"><div className="grid gap-2"><Label htmlFor="password">New password</Label><Input id="password" name="password" type="password" autoComplete="new-password" minLength={12} maxLength={128} required /></div><div className="grid gap-2"><Label htmlFor="confirm">Confirm new password</Label><Input id="confirm" name="confirm" type="password" autoComplete="new-password" minLength={12} maxLength={128} required /></div><p className="text-xs text-muted-foreground">Use at least 12 characters.</p><Message value={message} />{confirmation && <div role="status" className="grid gap-2 rounded-md border border-success/30 bg-success/5 p-3 text-sm text-success"><p>{confirmation}</p><Link href="/login" className="font-medium underline underline-offset-4">Continue to sign in</Link></div>}{logoutWarning && <p role="alert" className="rounded-md border border-warning/30 bg-warning/5 p-3 text-sm text-warning">{logoutWarning}</p>}<Button type="submit" disabled={busy} className={authSubmitClass}>{busy && <LoaderCircle className="animate-spin" />}Update password</Button></form>;
+  if (saved) return <div className="grid gap-5"><Message value={{ type: "success", text: "Your new password is saved. Sign in with it." }} /><Button asChild className={authSubmitClass}><Link href="/login">Sign in</Link></Button></div>;
+  return <form method="post" onSubmit={submit} className="grid gap-5">
+    <div className="grid gap-2"><Label htmlFor="password">New password</Label><Input id="password" name="password" type="password" autoComplete="new-password" minLength={12} maxLength={128} aria-describedby="reset-hint" required /><p id="reset-hint" className="text-xs text-muted-foreground">Use at least 12 characters.</p></div>
+    <div className="grid gap-2"><Label htmlFor="confirm">Repeat the new password</Label><Input id="confirm" name="confirm" type="password" autoComplete="new-password" minLength={12} maxLength={128} required /></div>
+    <Message value={message} />
+    <Button type="submit" disabled={busy} className={authSubmitClass}>{busy && <LoaderCircle className="animate-spin" />}Save password</Button>
+  </form>;
 }
 
 export function ProfileEditor({ initialName, email, role }: { initialName: string; email: string; role: string }) {

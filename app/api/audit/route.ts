@@ -118,7 +118,7 @@ export async function GET(request: Request) {
       createdAt: row.createdAt,
       actorName: row.actorName,
       actorEmail: row.actorEmail,
-      actorLabel: row.actorName || row.actorEmail || (applicant ? `Applicant · ${applicant}` : "Unknown user"),
+      actorLabel: row.actorName || row.actorEmail || (applicant ? `Applicant · ${applicant}` : row.action === "staff.password_reset_requested" ? "Sign-in page" : "Unknown user"),
       recordLabel,
       recordHref,
     };

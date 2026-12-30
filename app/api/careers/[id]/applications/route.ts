@@ -48,12 +48,14 @@ async function validateApplication(form: FormData) {
   const validation = validateResumeBytes(fileBytes);
   if (!validation.ok) return resumeError(validation.error);
   const verificationCode = String(form.get("verificationCode") ?? "").trim();
-  return { fullName, email, phone, portfolioUrl, coverNote, fileBytes, resumeName: file.name, resumeType: validation.type, verificationCode };
+  // Without email nobody can receive a code, so the address stays unconfirmed.
+  const emailConfirmed = Boolean(emailConfig());
+  return { fullName, email, phone, portfolioUrl, coverNote, fileBytes, resumeName: file.name, resumeType: validation.type, verificationCode, emailConfirmed };
 }
 
 async function saveApplication(
   { db, job, jobId }: Exclude<Awaited<ReturnType<typeof loadJob>>, Response>,
-  { fullName, email, phone, portfolioUrl, coverNote, fileBytes, resumeName, resumeType }: Exclude<Awaited<ReturnType<typeof validateApplication>>, Response>,
+  { fullName, email, phone, portfolioUrl, coverNote, fileBytes, resumeName, resumeType, emailConfirmed }: Exclude<Awaited<ReturnType<typeof validateApplication>>, Response>,
 ) {
   try {
     const application: ApplyResult = await db.transaction(async (tx) => {
@@ -86,6 +88,7 @@ async function saveApplication(
         resumeData: fileBytes,
         resumeName,
         resumeType,
+        emailConfirmed,
       }).returning({ id: applications.id });
       await tx.insert(applicationStageHistory).values({
         workspaceId: job.workspaceId,
@@ -100,10 +103,13 @@ async function saveApplication(
       });
       return { ok: true as const, id: savedApplication.id };
     });
+    // Without a confirmed address, saying "already applied" would tell anyone who has applied.
+    if (!emailConfirmed && (application.ok || application.status === 409)) return Response.json({ received: true }, { status: 201 });
     if (!application.ok) return response(application.error, application.status);
     return Response.json({ applicationId: application.id }, { status: 201 });
   } catch (error) {
     if (typeof error === "object" && error !== null && "code" in error && error.code === "23505") {
+      if (!emailConfirmed) return Response.json({ received: true }, { status: 201 });
       return response("You’ve already applied for this job with that email address.", 409);
     }
     console.error("Unable to save application", error);
@@ -116,14 +122,17 @@ export const POST = createApplicationPost({
   getClientSecret: () => process.env.BETTER_AUTH_SECRET ?? "",
   limiter: { consumeApplicationAttempt, consumeApplicationSubmission },
   validate: validateApplication,
-  async verify(_job, { email, verificationCode }, clientKey, secret, sourceKey) {
+  async verify(_job, { email, verificationCode, emailConfirmed }, clientKey, secret, sourceKey) {
+    const config = emailConfig();
+    if (!config || !emailConfirmed) {
+      // The same budgets that limit codes per browser, network and address limit applications here.
+      const limit = await consumeVerificationEmail(secret, clientKey, sourceKey, email);
+      return limit.accepted ? undefined : applicationRateLimitResponse(limit.retryAfterSeconds);
+    }
     if (verificationCode) {
       if (verifyApplicationEmailCode(secret, email, verificationCode)) return;
       return response("Enter a valid verification code for this email address or request a new one.", 400);
     }
-
-    const config = emailConfig();
-    if (!config) return response("Email verification is temporarily unavailable. Please try again.", 503);
 
     const limit = await consumeVerificationEmail(secret, clientKey, sourceKey, email);
     if (!limit.accepted) return applicationRateLimitResponse(limit.retryAfterSeconds);

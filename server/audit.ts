@@ -5,6 +5,7 @@ export const auditActions = [
   "staff.deactivated",
   "staff.reactivated",
   "staff.reset_link_created",
+  "staff.password_reset_requested",
   "job.created",
   "job.edited",
   "job.published",

@@ -4,7 +4,6 @@ import test from "node:test";
 import { applicationStageBadgeLabel, formatStableDateTime } from "../server/application-display.ts";
 import { issueApplicationEmailCode, verifyApplicationEmailCode } from "../server/application-email-code.ts";
 import { dashboardContent } from "../server/dashboard-content.ts";
-import { resetCompletionFeedback } from "../server/reset-feedback.ts";
 import { canManageStaff, isHiringManagerAssignment, requiresHiringManagerReassignment } from "../server/policy.ts";
 import { createActionToken, decryptActionToken, encryptActionToken, hashActionToken, invitationLinksForAdmin } from "../server/security.ts";
 import { invalidLoginResponse, INVALID_LOGIN_MESSAGE } from "../server/auth-feedback.ts";
@@ -74,16 +73,6 @@ test("role-specific dashboard content keeps Admin-only tasks off Recruiter dashb
     assert.equal(content.tasks.some((task) => task.href === "/applications"), true);
     assert.equal(content.tasks.some((task) => task.href === "/profile"), true);
   }
-});
-
-test("password reset confirmation remains successful when logout fails, with a separate warning", () => {
-  assert.deepEqual(resetCompletionFeedback(true), {
-    confirmation: "Password updated. Sign in using your new password.",
-    logoutWarning: null,
-  });
-  const logoutFailure = resetCompletionFeedback(false);
-  assert.equal(logoutFailure.confirmation, "Password updated. Sign in using your new password.");
-  assert.match(logoutFailure.logoutWarning ?? "", /current session could not be ended/);
 });
 
 test("application detail only shows known stages and formats every displayed date in UTC", () => {

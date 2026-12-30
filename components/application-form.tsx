@@ -6,7 +6,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 
-export function ApplicationForm({ jobId }: { jobId: string }) {
+export function ApplicationForm({ jobId, emailOn }: { jobId: string; emailOn: boolean }) {
   const [values, setValues] = useState({ fullName: "", email: "", phone: "", portfolioUrl: "", coverNote: "" });
   const [error, setError] = useState("");
   const [resumeError, setResumeError] = useState("");
@@ -51,7 +51,7 @@ export function ApplicationForm({ jobId }: { jobId: string }) {
           codeInput.current.focus();
         }
       } else if (response.status === 201) {
-        window.location.assign("/careers/thanks");
+        window.location.assign(data.received ? "/careers/thanks?first=1" : "/careers/thanks");
       } else {
         throw new Error("Your application could not be sent. Please try again.");
       }
@@ -93,8 +93,8 @@ export function ApplicationForm({ jobId }: { jobId: string }) {
       <Input ref={codeInput} id="verificationCode" name="verificationCode" required maxLength={50}
         autoComplete="one-time-code" autoCapitalize="none" spellCheck={false} aria-describedby="verification-hint" />
     </div>}
-    <Button type="submit" disabled={pending}>{pending ? "Please wait…" : verificationRequired ? "Submit application" : "Send verification code"}</Button>
-    {!verificationRequired && <Button type="button" variant="outline" disabled={pending} onClick={() => setVerificationRequired(true)}>Use an existing code</Button>}
+    <Button type="submit" disabled={pending}>{pending ? "Please wait…" : verificationRequired || !emailOn ? "Submit application" : "Send verification code"}</Button>
+    {emailOn && !verificationRequired && <Button type="button" variant="outline" disabled={pending} onClick={() => setVerificationRequired(true)}>Use an existing code</Button>}
     {verificationRequired && <Button type="submit" value="resend" formNoValidate variant="outline" disabled={pending}>Send a new code</Button>}
   </form>;
 }

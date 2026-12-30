@@ -132,6 +132,8 @@ export const applications = pgTable("application", {
   resumeName: text("resume_name"),
   resumeType: text("resume_type"),
   stage: text("stage").default("applied").notNull(),
+  // False when the application came in while email was off, so nobody checked the address. Empty for older ones.
+  emailConfirmed: boolean("email_confirmed"),
   ownerId: text("owner_id").references(() => user.id),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),

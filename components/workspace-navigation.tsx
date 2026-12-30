@@ -1,6 +1,6 @@
 "use client";
 
-import { LoaderCircle, BriefcaseBusiness, ClipboardList, LayoutDashboard, ScrollText, Users, UserRound, UserRoundCog } from "lucide-react";
+import { LoaderCircle, BriefcaseBusiness, ClipboardList, LayoutDashboard, MailWarning, ScrollText, Users, UserRound, UserRoundCog } from "lucide-react";
 import { PageEnter } from "./motion";
 import { useState, useTransition, type ReactNode } from "react";
 import Link from "next/link";
@@ -18,9 +18,9 @@ const navigation = [
   { href: "/profile", label: "Profile", icon: UserRound },
 ];
 
-type Props = { userId: string; workspace: string; role: string; name: string; email: string; children: ReactNode };
+type Props = { userId: string; workspace: string; role: string; name: string; email: string; emailOff?: boolean; children: ReactNode };
 
-export function WorkspaceNavigation({ userId, workspace, role, name, email, children }: Props) {
+export function WorkspaceNavigation({ userId, workspace, role, name, email, emailOff, children }: Props) {
   const pathname = usePathname();
   const router = useRouter();
   const [pending, startTransition] = useTransition();
@@ -63,6 +63,7 @@ export function WorkspaceNavigation({ userId, workspace, role, name, email, chil
       startTransition(() => router.push(href));
     }}
   >
+    {emailOff && <p role="status" data-email-notice=""><MailWarning aria-hidden="true" /><span><strong>Email is off.</strong> Nobody gets an email from this workspace. People can still apply. Copy invitation and password links yourself and send them another way.</span></p>}
     <PageEnter page={pathname}><div className="min-w-0">{children}</div></PageEnter>
   </AppShell>;
 }

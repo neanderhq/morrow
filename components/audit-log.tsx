@@ -34,6 +34,7 @@ const actionLabels: Record<AuditAction, string> = {
   "staff.deactivated": "Staff deactivated",
   "staff.reactivated": "Staff reactivated",
   "staff.reset_link_created": "Password reset link created",
+  "staff.password_reset_requested": "New password requested",
   "job.created": "Job created",
   "job.edited": "Job edited",
   "job.published": "Job published",
