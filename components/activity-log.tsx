@@ -74,10 +74,10 @@ export function ActivityLog({ events, users, total, page, pageSize, problem }: {
       {events.length > 0 ? <Table>
         <TableHeader><TableRow><TableHead data-list-count="" className="whitespace-nowrap">{total} {total === 1 ? "entry" : "entries"}</TableHead><TableHead>About</TableHead><TableHead>By</TableHead><TableHead>When</TableHead></TableRow></TableHeader>
         <TableBody>{events.map((entry) => <TableRow key={entry.id}>
-          <TableCell className="min-w-44"><span className="font-medium">{labels[entry.action as AuditAction] ?? "Change"}</span>{change(entry) && <div className="text-muted-foreground">{change(entry)}</div>}</TableCell>
-          <TableCell className="min-w-44 [overflow-wrap:anywhere]">{entry.recordHref ? <Link href={entry.recordHref} className="hover:underline">{entry.recordLabel}</Link> : entry.recordLabel}</TableCell>
-          <TableCell className="min-w-32 [overflow-wrap:anywhere]">{entry.actorLabel}</TableCell>
-          <TableCell className="whitespace-nowrap"><LocalTime value={entry.createdAt} /></TableCell>
+          <TableCell className="min-w-32 [overflow-wrap:anywhere]"><span className="font-medium">{labels[entry.action as AuditAction] ?? "Change"}</span>{change(entry) && <div className="text-muted-foreground">{change(entry)}</div>}</TableCell>
+          <TableCell className="min-w-32 [overflow-wrap:anywhere]">{entry.recordHref ? <Link href={entry.recordHref} className="hover:underline">{entry.recordLabel}</Link> : entry.recordLabel}</TableCell>
+          <TableCell className="min-w-28 [overflow-wrap:anywhere]">{entry.actorLabel}</TableCell>
+          <TableCell className="min-w-28 whitespace-normal"><LocalTime value={entry.createdAt} /></TableCell>
         </TableRow>)}</TableBody>
       </Table> : filtered ? <EmptyList icon={ScrollText} title="Nothing matches" text="Choose other filters or clear them." clear={address.clear} /> : <EmptyList icon={ScrollText} title="Nothing yet" text="Changes to people, jobs and applications appear here." />}
     </div>

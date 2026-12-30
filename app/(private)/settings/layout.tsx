@@ -9,6 +9,6 @@ export default async function SettingsLayout({ children }: { children: ReactNode
   if (!member) redirect("/login");
   return <>
     <PageHeading title="Settings" />
-    <div className="flex min-w-0 flex-col gap-6 md:flex-row md:gap-8"><SettingsNav admin={member.role === "admin"} />{children}</div>
+    <div className="flex min-w-0 flex-col gap-6 min-[1101px]:flex-row min-[1101px]:gap-8"><SettingsNav admin={member.role === "admin"} />{children}</div>
   </>;
 }

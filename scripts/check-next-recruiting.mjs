@@ -32,10 +32,20 @@ export async function screen(page, section, name, output) {
   }
 }
 
-export const openTab = (page, name) => page.getByRole('tab', { name, exact: true }).click();
+/** A press before the page has fully started does nothing, so this goes on until the tab is open. */
+export async function openTab(page, name) {
+  const tab = page.getByRole('tab', { name, exact: true });
+  for (let attempt = 0; attempt < 40; attempt++) {
+    await tab.click();
+    if (await tab.getAttribute('aria-selected') === 'true') return;
+    await page.waitForTimeout(250);
+  }
+  assert.fail('The tab ' + name + ' did not open');
+}
 
 /** Opens a list from the keyboard, takes one choice, and leaves a list for several open. */
 export async function pick(page, field, choice, search = choice) {
+  await field.waitFor();
   await field.press('Enter');
   const query = page.getByRole('combobox', { name: /^Search / });
   const option = page.getByRole('option', { name: choice });

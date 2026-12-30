@@ -13,6 +13,7 @@ import { themeKey } from "@/components/theme";
 import { toast } from "@/components/toast";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { useOpenInView } from "@/lib/open-in-view";
 import { send, SendError } from "@/lib/send";
 
 const groups = [
@@ -23,14 +24,11 @@ export const settingsSections = Object.fromEntries(groups.flatMap((group) => gro
 
 export function SettingsNav({ admin }: { admin: boolean }) {
   const path = usePathname(), row = useRef<HTMLDivElement>(null);
-  // On a phone the sections are one sideways row, so bring the open one into view.
-  useEffect(() => {
-    const open = row.current?.querySelector<HTMLElement>("[aria-current=page]");
-    if (open && row.current) row.current.scrollLeft = open.offsetLeft - (row.current.clientWidth - open.offsetWidth) / 2;
-  }, [path]);
-  return <nav aria-label="Settings" data-stick="" className="max-w-full min-w-0 shrink-0 md:w-[206px]"><div ref={row} className="relative flex gap-1 max-md:overflow-x-auto md:flex-col">
-    {groups.filter((group) => admin || !group.admin).map((group) => <div key={group.name} role="group" aria-label={group.name} className="flex gap-0.5 md:mb-4 md:flex-col">
-      <p className="hidden px-4 py-1 text-xs font-medium text-muted-foreground md:block">{group.name}</p>
+  // Up to 1100 px the sections are one sideways row above the page. Beside it they would take the room a table needs.
+  useOpenInView(row, "[aria-current=page]", path);
+  return <nav aria-label="Settings" data-stick="" data-settings-nav="" className="max-w-full min-w-0 shrink-0 min-[1101px]:w-[206px]"><div ref={row} data-side-scroll="" className="flex gap-1 min-[1101px]:flex-col">
+    {groups.filter((group) => admin || !group.admin).map((group) => <div key={group.name} role="group" aria-label={group.name} className="flex gap-0.5 min-[1101px]:mb-4 min-[1101px]:flex-col">
+      <p className="hidden px-4 py-1 text-xs font-medium text-muted-foreground min-[1101px]:block">{group.name}</p>
       {group.sections.map(([key, label, Icon]) => <Button key={key} variant="ghost" asChild className="justify-start gap-3 font-medium text-muted-foreground aria-[current=page]:bg-(--nav-active) aria-[current=page]:text-foreground">
         <Link href={`/settings/${key}`} aria-current={path === `/settings/${key}` ? "page" : undefined}><Icon className="size-4" aria-hidden="true" />{label}</Link>
       </Button>)}

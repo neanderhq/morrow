@@ -264,11 +264,29 @@ body { -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; 
    The 3 px keep focus rings from being cut off. */
 [data-stick] { position: sticky; top: 77px; align-self: flex-start; max-height: calc(100dvh - 98px); margin: -3px; padding: 3px; overflow-y: auto; }
 [data-stick][data-long] { overscroll-behavior: contain; }
+@media (max-width: 1100px) { [data-stick][data-settings-nav] { position: static; max-height: none; margin: 0; padding: 0; overflow: visible; } }
+/* A row that may be wider than its place scrolls sideways only, without a bar. The padding keeps shadows and focus rings. */
+[data-side-scroll] { max-width: calc(100% + 8px); margin: -4px; padding: 4px; overflow: auto hidden; scrollbar-width: none; }
+[data-side-scroll]::-webkit-scrollbar { display: none; }
 @media (max-width: 767px) { [data-stick] { position: static; max-height: none; margin: 0; padding: 0; overflow: visible; } }
 
 /* Search, filters and sort in one row. The search field gives up the width, so nothing wraps on a desktop. */
 [data-list-tools] { display: flex; align-items: center; gap: 8px; min-width: 0; }
 [data-list-tools] > * { flex: none; }
+[data-list-tools] > [data-slot="select-trigger"] { flex: 0 1 auto; min-width: 104px; }
+[data-list-search] { position: relative; }
+[data-list-search] > svg { position: absolute; top: 50%; left: 12px; width: 16px; height: 16px; margin-top: -8px; color: var(--muted-foreground); pointer-events: none; }
+body [data-list-search] > input { padding-inline-start: 36px; }
+/* A list with nothing but a search has it in the title's row. */
+[data-page-heading]:has(> [data-heading-actions] > [data-list-search]) { flex-wrap: nowrap; }
+[data-heading-actions]:has(> [data-list-search]) { flex: none; }
+[data-heading-actions] > [data-list-search] { width: 256px; }
+[data-heading-actions] > [data-list-search] > input { height: 36px; }
+@media (max-width: 767px) {
+  [data-page-heading]:has(> [data-heading-actions] > [data-list-search]) { display: grid; grid-template-columns: minmax(0, 1fr); }
+  [data-heading-actions] > [data-list-search] { width: 100%; }
+  [data-heading-actions] > [data-list-search] > input { height: 44px; }
+}
 [data-list-tools] > [data-list-search] { flex: 0 1 256px; min-width: 120px; margin-inline-start: auto; }
 @media (max-width: 767px) {
   [data-list-tools] { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 16px 8px; }
@@ -439,6 +457,11 @@ body [data-slot="select-trigger"]:focus-visible:not([aria-invalid="true"]) { bor
 /* A default only: columns of numbers align their heading to the end. */
 @layer base { [data-app-content] th { text-align: start; } }
 [data-app-content] tbody td { padding: 12px 16px; font-size: 14px; line-height: 20px; }
+/* Texts that may be long wrap, so a table fits a medium-wide window. */
+[data-app-content] tbody td[class*="overflow-wrap"] { white-space: normal; }
+/* Where a table is still wider than its place, the row's menu stays in view while the rest scrolls. */
+[data-app-content] tbody td[data-compact-actions] { position: sticky; right: 0; background: var(--card); }
+[data-app-content] tbody tr:is(:hover, :has([aria-expanded="true"])) > td[data-compact-actions] { background: color-mix(in srgb, var(--muted) 50%, var(--card)); }
 [data-app-content] tbody tr + tr > td { border-top: 1px solid var(--edge); }
 [data-app-content] tr > :first-child { padding-inline-start: 24px; }
 [data-app-content] tr > :last-child { padding-inline-end: 24px; }

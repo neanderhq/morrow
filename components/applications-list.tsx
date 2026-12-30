@@ -22,7 +22,7 @@ export function ApplicationsList({ applications, jobs, total, page, pageSize }: 
     <div data-list-tools="">
       <SearchSelect label="Job" empty="All jobs" many="jobs" multiple className="md:w-52" options={jobs.map((job) => ({ value: job.id, label: job.title }))} value={address.many("job")} onChange={(next) => address.change({ job: next.join(",") })} />
       <MultiSelect label="Stage" all="All stages" many="stages" className="md:w-40" options={applicationStages.map((value) => ({ value, label: stageLabels[value] }))} value={address.many("stage")} onChange={(next) => address.change({ stage: next.join(",") })} />
-      <ListSearch label="Search applications" placeholder="Name or email" value={address.get("search")} onChange={(search) => address.change({ search })} />
+      <ListSearch label="Search applications" placeholder="Search applications" value={address.get("search")} onChange={(search) => address.change({ search })} />
     </div>
     <div data-table-frame="" role="region" aria-label="Applications" tabIndex={0} className="overflow-x-auto">
       {applications.length > 0 ? <Table>

@@ -1,6 +1,6 @@
 "use client";
 
-import { ChevronLeft, ChevronRight, Ellipsis } from "lucide-react";
+import { ChevronLeft, ChevronRight, Ellipsis, Search } from "lucide-react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useOptimistic, useRef, useState, useTransition, type ReactNode } from "react";
 import { InitialsAvatar } from "@/components/initials-avatar";
@@ -36,6 +36,7 @@ export function ListSearch({ label, placeholder, value, onChange }: { label: str
   useEffect(() => () => clearTimeout(timer.current), []);
   const submit = (next: string) => { clearTimeout(timer.current); if (next !== sent.current) { sent.current = next; onChange(next); } };
   return <form role="search" data-list-search="" onSubmit={(event) => { event.preventDefault(); submit(text.trim()); }}>
+    <Search aria-hidden="true" />
     <Input type="search" aria-label={label} placeholder={placeholder} value={text} maxLength={120} onChange={(event) => {
       const next = event.target.value;
       setText(next);
