@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { MAX_RESUME_BYTES, validateResumeBytes } from "../server/resume-validation.ts";
+import { MAX_RESUME_BYTES, resumeDisposition, safeResumeFilename, validateResumeBytes } from "../server/resume-validation.ts";
 
 function crc32(data: Buffer) {
   let crc = 0xffffffff;
@@ -142,4 +142,33 @@ test("DOCX validation requires a ZIP with Word document structure", () => {
   assert.deepEqual(validateResumeBytes(makeDocx("/word/document.xml")), { ok: true, type: "docx" });
   assert.equal(validateResumeBytes(makeDocx("other/file.xml")).ok, false);
   assert.equal(validateResumeBytes(Buffer.from("PK but not a valid archive")).ok, false);
+});
+
+test("a résumé can be sent under any file name", () => {
+  const plainNames: [string, string][] = [
+    ["cv.pdf", "cv.pdf"], ["Zoë Müller.pdf", "Zoe Muller.pdf"], ["Re\u0301sume\u0301.pdf", "Resume.pdf"], ["履歴書.pdf", "resume.pdf"], ["резюме.pdf", "resume.pdf"],
+    ["cv “final”.pdf", "cv _final_.pdf"], ["my–cv.pdf", "my_cv.pdf"], ["cv 😀.pdf", "cv _.pdf"], ["“–”.pdf", "resume.pdf"], ["cv '(1)'* 100%;.pdf", "cv _(1)__ 100__.pdf"], ["a\"b.pdf", "a_b.pdf"],
+  ];
+  for (const [name, plain] of plainNames) {
+    // Headers refuses a value that a real answer could not carry.
+    const value = new Headers({ "Content-Disposition": resumeDisposition(name, "pdf") }).get("Content-Disposition")!;
+    const [, old, real] = /^attachment; filename="([^"]*)"; filename\*=UTF-8''([\w.!~%-]+)$/.exec(value)!;
+    assert.equal(old, plain);
+    assert.equal(decodeURIComponent(real), name);
+  }
+});
+
+test("a file name cannot add to the answer's headers", () => {
+  const value = resumeDisposition("a\r\nSet-Cookie: x=1\r\n\u0085\"; filename=\"b.exe", "pdf");
+  assert.doesNotMatch(value, /[^\x20-\x7e]/);
+  assert.equal(value.match(/"/g)?.length, 2);
+  assert.equal(new Headers({ "Content-Disposition": value }).get("Set-Cookie"), null);
+});
+
+test("a long or broken file name stays whole characters and keeps the checked ending", () => {
+  assert.equal(safeResumeFilename("a".repeat(179) + "😀😀.pdf", "pdf"), "a".repeat(179) + "😀.pdf");
+  assert.equal(safeResumeFilename("C:\\docs\\cv.exe", "docx"), "cv.docx");
+  assert.equal(safeResumeFilename("", null), "resume.pdf");
+  assert.equal(safeResumeFilename(".pdf", "pdf"), "resume.pdf");
+  assert.doesNotThrow(() => new Headers({ "Content-Disposition": resumeDisposition("cv \ud83d.pdf", "pdf") }));
 });

@@ -181,13 +181,15 @@ async function main() {
     try {
       for (const [extension, bytes, mimeType] of [['pdf', makePdf(), 'application/pdf'], ['docx', makeDocx(), 'application/vnd.openxmlformats-officedocument.wordprocessingml.document']]) {
         const email = `smoke-${randomUUID()}@candidate.test`;
-        const fields = { fullName: 'Fictional Upload Candidate', email, resume: { name: `sample.${extension}`, mimeType, buffer: bytes } };
+        const fileName = `履歴書 “final” – 😀.${extension}`;
+        const fields = { fullName: 'Fictional Upload Candidate', email, resume: { name: fileName, mimeType, buffer: bytes } };
         const applied = await json(await upload(fields), 201);
         assert.deepEqual(await json(await upload(fields), 201), applied, 'Applying twice gets the same answer');
         const { rows: [{ id }] } = await db.query('SELECT id FROM application WHERE applicant_email = $1', [email]);
         uploaded.push(id);
         const saved = await context.request.get(`${origin.origin}/api/applications/${id}/resume`);
         assert.equal(saved.status(), 200); assert.deepEqual(await saved.body(), bytes);
+        assert.ok(saved.headers()['content-disposition'].endsWith(`filename*=UTF-8''${encodeURIComponent(fileName)}`), 'The résumé keeps its real name');
       }
       // Four submissions above (two duplicates count). The fifth saves and the sixth is throttled.
       const fields = applicationFields(`fifth-${randomUUID()}@candidate.test`);

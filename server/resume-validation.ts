@@ -164,8 +164,18 @@ export function resumeContentType(type: string | null) {
   return type === "docx" ? DOCX_CONTENT_TYPE : PDF_CONTENT_TYPE;
 }
 
+/** The real name as the person sent it, without folders and control characters, with the ending of the checked file. */
 export function safeResumeFilename(filename: string, type: string | null) {
-  const base = filename.split(/[\\/]/).at(-1)?.replace(/[\u0000-\u001f\u007f";]/g, "_").slice(0, 180) || "resume";
-  const extension = type === "docx" ? ".docx" : ".pdf";
-  return `${base.replace(/\.[^.]*$/, "") || "resume"}${extension}`;
+  const last = filename.toWellFormed().split(/[\\/]/).at(-1)!.replace(/\p{Cc}/gu, "_");
+  // Whole characters, so a long name is never cut in the middle of one.
+  const base = Array.from(last.replace(/\.[^.]*$/, "")).slice(0, 180).join("").trim();
+  return `${base || "resume"}${type === "docx" ? ".docx" : ".pdf"}`;
+}
+
+/** Tells the browser to save the file under its real name. A header takes plain letters only, so very old programs get those. */
+export function resumeDisposition(filename: string, type: string | null) {
+  const name = safeResumeFilename(filename, type), dot = name.lastIndexOf(".");
+  const plain = name.slice(0, dot).normalize("NFKD").replace(/\p{M}/gu, "").replace(/[^A-Za-z0-9 ._()-]/gu, "_");
+  const encoded = encodeURIComponent(name).replace(/['()*]/g, (sign) => `%${sign.charCodeAt(0).toString(16).toUpperCase()}`);
+  return `attachment; filename="${/[A-Za-z0-9]/.test(plain) ? plain : "resume"}${name.slice(dot)}"; filename*=UTF-8''${encoded}`;
 }
