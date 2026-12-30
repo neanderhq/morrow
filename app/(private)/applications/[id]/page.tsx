@@ -1,57 +1,102 @@
-import Link from "next/link";
+import type { Metadata } from "next";
 import { and, eq } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
+import { Download } from "lucide-react";
+import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
-import { Badge } from "../../../../components/ui/badge";
-import { Button } from "../../../../components/ui/button";
-import { Card, CardContent } from "../../../../components/ui/card";
-import { ApplicationRejectionEmail } from "../../../../components/application-rejection-email";
-import { ApplicationInterviews } from "../../../../components/application-interviews";
-import { ApplicationScorecards } from "../../../../components/application-scorecards";
-import { ApplicationPipeline } from "../../../../components/application-pipeline";
+import { cache, type ReactNode } from "react";
+import { PageHeading } from "@/components/app-shell";
+import { ApplicationInterviews } from "@/components/application-interviews";
+import { ApplicationNotes } from "@/components/application-notes";
+import { ApplicationRejectionEmail } from "@/components/application-rejection-email";
+import { ApplicationScorecards } from "@/components/application-scorecards";
+import { ApplicationStageSelect } from "@/components/application-stage";
+import { ApplicationTabs } from "@/components/application-tabs";
+import { LocalTime } from "@/components/local-time";
+import { PageName } from "@/components/page-name";
+import { SidePanel } from "@/components/side-panel";
+import { StageBadge } from "@/components/stage-badge";
+import { Button } from "@/components/ui/button";
 import { getMember } from "../../../../server/access";
 import { getDb } from "../../../../server/db";
-import { canChangeApplicationStage, canManageJobs } from "../../../../server/policy";
-import { applicationStageBadgeLabel, formatStableDateTime } from "../../../../server/application-display";
+import { canChangeApplicationStage, canManageJobs, type ApplicationStage } from "../../../../server/policy";
 import { canAccessApplication, isUuid } from "../../../../server/recruiting";
 import { applicationStageHistory, applications, candidates, jobs, user } from "../../../../server/schema";
-import { alias } from "drizzle-orm/pg-core";
+import { stageLabels } from "../../../../server/stages";
 
-export default async function ApplicationDetailPage({ params }: { params: Promise<{ id: string }> }) {
+const load = cache(async (id: string) => {
   const member = await getMember();
-  if (!member) redirect("/login");
-  const { id } = await params;
-  if (!isUuid(id)) notFound();
+  if (!member || !isUuid(id)) return null;
   const [application] = await getDb().select({
     id: applications.id, candidateId: applications.candidateId, stage: applications.stage, createdAt: applications.createdAt,
-    jobId: applications.jobId, jobTitle: jobs.title, applicantName: applications.applicantName,
-    applicantEmail: applications.applicantEmail, phone: applications.phone,
-    portfolioUrl: applications.portfolioUrl, coverNote: applications.coverNote,
-    resumeName: applications.resumeName, emailConfirmed: applications.emailConfirmed, candidateName: candidates.name, candidateEmail: candidates.email,
-  }).from(applications).innerJoin(jobs, eq(applications.jobId, jobs.id))
-    .innerJoin(candidates, eq(applications.candidateId, candidates.id))
+    jobId: applications.jobId, jobTitle: jobs.title, applicantName: applications.applicantName, applicantEmail: applications.applicantEmail, phone: applications.phone,
+    portfolioUrl: applications.portfolioUrl, coverNote: applications.coverNote, resumeName: applications.resumeName, emailConfirmed: applications.emailConfirmed,
+    candidateName: candidates.name, candidateEmail: candidates.email,
+  }).from(applications).innerJoin(jobs, eq(applications.jobId, jobs.id)).innerJoin(candidates, eq(applications.candidateId, candidates.id))
     .where(and(eq(applications.workspaceId, member.workspaceId), eq(applications.id, id))).limit(1);
-  if (!application || !await canAccessApplication(member, application.jobId)) notFound();
-  const stageActor = alias(user, "application_page_stage_actor");
-  const history = await getDb().select({
-    id: applicationStageHistory.id,
-    fromStage: applicationStageHistory.fromStage,
-    toStage: applicationStageHistory.toStage,
-    createdAt: applicationStageHistory.createdAt,
-    actorName: stageActor.name,
-  }).from(applicationStageHistory).leftJoin(stageActor, eq(applicationStageHistory.actorUserId, stageActor.id))
-    .where(and(eq(applicationStageHistory.workspaceId, member.workspaceId), eq(applicationStageHistory.applicationId, id)))
-    .orderBy(applicationStageHistory.createdAt);
-  const assigned = await canAccessApplication(member, application.jobId);
-  const mayChangeStage = canChangeApplicationStage(member.role, assigned);
-  const stageBadgeLabel = applicationStageBadgeLabel(application.stage);
-  return <div className="grid gap-6">
-    <header className="flex min-w-0 flex-wrap items-start justify-between gap-4"><div className="min-w-0"><Link href={`/applications?job=${application.jobId}`} className="text-sm text-muted-foreground hover:text-foreground">← Applications</Link><div className="mt-3 flex flex-wrap items-center gap-2"><h1 className="[overflow-wrap:anywhere] text-2xl">{application.applicantName || application.candidateName}</h1>{stageBadgeLabel && <Badge variant="secondary">{stageBadgeLabel.charAt(0).toUpperCase() + stageBadgeLabel.slice(1)}</Badge>}</div><p className="mt-2 break-words text-muted-foreground [overflow-wrap:anywhere]">{application.applicantEmail || application.candidateEmail} · {application.jobTitle}</p><Link href={`/candidates/${application.candidateId}`} className="mt-2 inline-block text-sm text-primary underline underline-offset-4">View candidate applications</Link></div><Button asChild variant="outline"><a href={`/api/applications/${application.id}/resume`}>Download resume</a></Button></header>
-    <div className="grid min-w-0 gap-5 md:grid-cols-2"><Card className="py-0"><CardContent className="grid gap-4 p-6"><h2 className="text-base font-semibold">Candidate details</h2><div className="min-w-0"><p className="text-xs text-muted-foreground">Email</p><a className="mt-1 block break-words text-primary underline underline-offset-4 [overflow-wrap:anywhere]" href={`mailto:${application.applicantEmail || application.candidateEmail}`}>{application.applicantEmail || application.candidateEmail}</a>{application.emailConfirmed === false && <p className="mt-1 text-xs text-muted-foreground">Not confirmed. Email was off when this person applied.</p>}</div>{application.phone && <div><p className="text-xs text-muted-foreground">Phone</p><p className="mt-1">{application.phone}</p></div>}{application.portfolioUrl && <div><p className="text-xs text-muted-foreground">LinkedIn or portfolio</p><a className="mt-1 block break-all text-primary underline underline-offset-4" href={application.portfolioUrl} target="_blank" rel="noreferrer">{application.portfolioUrl}</a></div>}<div><p className="text-xs text-muted-foreground">Received</p><time className="mt-1 block" dateTime={application.createdAt.toISOString()}>{formatStableDateTime(application.createdAt)}</time></div></CardContent></Card><Card className="py-0"><CardContent className="grid gap-4 p-6"><h2 className="text-base font-semibold">Cover note</h2><p className="break-words whitespace-pre-wrap leading-7 text-muted-foreground [overflow-wrap:anywhere]">{application.coverNote || "No cover note provided."}</p><div className="border-t pt-4"><p className="text-xs text-muted-foreground">Resume</p><a className="mt-1 block break-words text-primary underline underline-offset-4 [overflow-wrap:anywhere]" href={`/api/applications/${application.id}/resume`}>{application.resumeName || "Download resume"}</a><p className="mt-1 text-xs text-muted-foreground">Only assigned staff can access this file.</p></div></CardContent></Card></div>
-    <ApplicationPipeline key={history.at(-1)?.id ?? application.stage} applicationId={application.id} initialStage={application.stage} initialHistory={history.map((entry) => ({ ...entry, createdAt: entry.createdAt.toISOString() }))} currentUserId={member.userId} canChangeStage={mayChangeStage} isAdmin={member.role === "admin"} />
-    <details className="review-section"><summary>Scorecards</summary><ApplicationScorecards id={application.id} /></details>
-    <details className="review-section"><summary>Interviews</summary><ApplicationInterviews id={application.id} /></details>
-    {canManageJobs(member.role) && <details className="review-section"><summary>Rejection email</summary><ApplicationRejectionEmail id={application.id} /></details>}
-  </div>;
+  if (!application || !await canAccessApplication(member, application.jobId)) return null;
+  return { member, application, name: application.applicantName || application.candidateName, email: application.applicantEmail || application.candidateEmail };
+});
+type Props = { params: Promise<{ id: string }> };
+
+export async function generateMetadata({ params }: Props): Promise<Metadata> {
+  return { title: (await load((await params).id))?.name ?? "Not found" };
 }
 
-export const metadata = { title: "Application review" };
+function Detail({ label, children }: { label: string; children: ReactNode }) {
+  return <div className="contents"><dt className="text-muted-foreground">{label}</dt><dd className="min-w-0 [overflow-wrap:anywhere]">{children}</dd></div>;
+}
+const word = (stage: string) => stageLabels[stage as ApplicationStage] ?? stage;
+
+export default async function ApplicationDetailPage({ params }: Props) {
+  if (!await getMember()) redirect("/login");
+  const { id } = await params;
+  const found = await load(id);
+  if (!found) notFound();
+  const { member, application, name, email } = found;
+  const actor = alias(user, "stage_actor");
+  const history = await getDb().select({
+    id: applicationStageHistory.id, fromStage: applicationStageHistory.fromStage, toStage: applicationStageHistory.toStage, createdAt: applicationStageHistory.createdAt, actorName: actor.name,
+  }).from(applicationStageHistory).leftJoin(actor, eq(applicationStageHistory.actorUserId, actor.id))
+    .where(and(eq(applicationStageHistory.workspaceId, member.workspaceId), eq(applicationStageHistory.applicationId, id))).orderBy(applicationStageHistory.createdAt);
+  const resume = `/api/applications/${id}/resume`;
+
+  const overview = <div className="grid min-w-0 gap-6">
+    <section className="grid gap-2"><h2 className="text-base font-semibold">Cover note</h2><p className="whitespace-pre-wrap leading-7 [overflow-wrap:anywhere]">{application.coverNote || <span className="text-muted-foreground">{name} did not write one.</span>}</p></section>
+    <section className="grid gap-2"><h2 className="text-base font-semibold">History</h2>
+      <ol data-panel="" className="divide-y text-sm">{history.toReversed().map((entry) => <li key={entry.id} className="flex flex-wrap items-baseline justify-between gap-x-4 px-4 py-3">
+        <span className="[overflow-wrap:anywhere]">{entry.fromStage ? <>{entry.actorName ?? "Someone who left"} moved this from {word(entry.fromStage)} to <strong className="font-medium">{word(entry.toStage)}</strong></> : `${name} applied`}</span>
+        <span className="text-muted-foreground"><LocalTime value={entry.createdAt} /></span>
+      </li>)}</ol>
+    </section>
+  </div>;
+  return <>
+    <PageName name={name} />
+    <PageHeading title={name} status={<StageBadge stage={application.stage} />} description={<>Applied for {application.jobTitle}</>}>
+      <Button asChild variant="outline"><a href={resume}><Download />Download résumé</a></Button>
+    </PageHeading>
+    <div className="grid min-w-0 gap-6 lg:grid-cols-[minmax(0,1fr)_320px]">
+      <ApplicationTabs tabs={[
+        { key: "overview", label: "Overview", content: overview },
+        { key: "notes", label: "Notes", content: <ApplicationNotes id={id} currentUserId={member.userId} isAdmin={member.role === "admin"} /> },
+        { key: "interviews", label: "Interviews", content: <ApplicationInterviews id={id} name={name} /> },
+        { key: "scorecards", label: "Scorecards", content: <ApplicationScorecards id={id} /> },
+        ...(canManageJobs(member.role) ? [{ key: "email", label: "Rejection email", content: <ApplicationRejectionEmail id={id} name={name} /> }] : []),
+      ]} />
+      <SidePanel title="Details">
+        <div className="grid gap-4 text-sm">
+          <ApplicationStageSelect id={id} name={name} stage={application.stage as ApplicationStage} canChange={canChangeApplicationStage(member.role, true)} />
+          <dl className="grid grid-cols-[5.5rem_minmax(0,1fr)] gap-x-4 gap-y-3">
+            <Detail label="Job"><Link href={`/applications?job=${application.jobId}`} className="hover:underline">{application.jobTitle}</Link></Detail>
+            <Detail label="Email">{email ? <a href={`mailto:${email}`} className="hover:underline">{email}</a> : "None"}{application.emailConfirmed === false && <span className="block text-muted-foreground">Not confirmed. Email was off when this person applied.</span>}</Detail>
+            {application.phone && <Detail label="Phone"><a href={`tel:${application.phone.replace(/[^+\d]/g, "")}`} className="hover:underline">{application.phone}</a></Detail>}
+            {application.portfolioUrl && <Detail label="Link"><a href={application.portfolioUrl} target="_blank" rel="noopener noreferrer" className="hover:underline">{application.portfolioUrl.replace(/^https?:\/\/(www\.)?/, "")}</a></Detail>}
+            <Detail label="Résumé"><a href={resume} className="hover:underline">{application.resumeName || "Download"}</a></Detail>
+            <Detail label="Received"><LocalTime value={application.createdAt} /></Detail>
+            <Detail label="Candidate"><Link href={`/candidates/${application.candidateId}`} className="hover:underline">All applications</Link></Detail>
+          </dl>
+        </div>
+      </SidePanel>
+    </div>
+  </>;
+}

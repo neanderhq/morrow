@@ -22,7 +22,8 @@ export function RecordDrawer({ open, close, title, wide = false, unsaved = false
   }
   return (
     <Dialog open={open} onOpenChange={next => { if (!next) leave() }}>
-      <DialogContent data-drawer={wide ? "record" : "form"} data-motion="drawer" aria-describedby={undefined}>
+      {/* The build drops "translate: none" from the shared style, so the drawer clears the window's offset itself. */}
+      <DialogContent className="translate-x-0 translate-y-0" data-drawer={wide ? "record" : "form"} data-motion="drawer" aria-describedby={undefined}>
         <div data-drawer-head=""><DialogTitle>{title}</DialogTitle></div>
         <div data-drawer-body="" ref={body} tabIndex={-1}>{children}</div>
         {(footer || saving) && (

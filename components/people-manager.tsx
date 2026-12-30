@@ -4,7 +4,8 @@ import { Check, Copy, LoaderCircle, UserPlus, UsersRound } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useAsk } from "@/components/ask";
-import { EmptyList, ListSearch, Pager, PersonCell, RowMenu, useListAddress } from "@/components/list-parts";
+import { EmptyList } from "@/components/empty-list";
+import { ListSearch, Pager, PersonCell, RowMenu, useListAddress } from "@/components/list-parts";
 import { MultiSelect } from "@/components/multi-select";
 import { clearToast, toast } from "@/components/toast";
 import { Badge } from "@/components/ui/badge";
@@ -16,6 +17,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { copyTextToClipboard } from "@/lib/copy-to-clipboard";
 import { send } from "@/lib/send";
+import { roleChangeWarning } from "../server/confirmations";
 import { roleHelp, roleLabels, staffRoles, type StaffRole } from "../server/policy";
 
 type Person = { id: string; userId: string; name: string; email: string; role: StaffRole; active: boolean; bookedInterviews: number };
@@ -145,7 +147,7 @@ export function PeopleManager({ people, invitations, emailOn, currentUserId }: {
         <Table>
           <TableHeader><TableRow><TableHead data-list-count="" className="whitespace-nowrap">{found.length} {found.length === 1 ? "person" : "people"}</TableHead><TableHead>Role</TableHead><TableHead>Status</TableHead><TableHead className="w-10 text-right"><span className="sr-only">Actions</span></TableHead></TableRow></TableHeader>
           <TableBody>{rows.map((person) => <TableRow key={person.id} id={`staff-${person.id}`} aria-busy={working === person.id}>
-            <TableCell><PersonCell id={person.userId} name={person.name} detail={person.email} badge={person.userId === currentUserId ? <span className="font-normal text-muted-foreground">You</span> : null} /></TableCell>
+            <TableCell><PersonCell id={person.userId} label={person.name} name={person.name} detail={person.email} badge={person.userId === currentUserId ? <span className="font-normal text-muted-foreground">You</span> : null} /></TableCell>
             <TableCell className="whitespace-nowrap">{roleLabels[person.role]}</TableCell>
             <TableCell><Badge variant="secondary" data-status-badge={person.active ? "success" : "neutral"}>{person.active ? "Active" : "Deactivated"}</Badge></TableCell>
             <TableCell data-compact-actions="" className="text-right"><RowMenu name={person.name} actions={[
@@ -194,7 +196,7 @@ export function PeopleManager({ people, invitations, emailOn, currentUserId }: {
       await send(`/api/staff/${editing.id}/role`, "PATCH", { role });
       toast(`${editing.name} is now ${roleLabels[role]}`);
       router.refresh();
-    }}><RoleField value={role} onChange={setRole} /></FormWindow>
+    }}><RoleField value={role} onChange={setRole} />{editing && roleChangeWarning(editing.role, role) && <p role="status" className="text-sm">{roleChangeWarning(editing.role, role)}</p>}</FormWindow>
     <CopyWindow link={link} close={() => setLink(null)} />
     {question}
   </div>;

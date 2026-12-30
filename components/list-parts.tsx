@@ -2,7 +2,7 @@
 
 import { ChevronLeft, ChevronRight, Ellipsis } from "lucide-react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { useEffect, useRef, useState, useTransition, type ComponentType, type ReactNode } from "react";
+import { useEffect, useOptimistic, useRef, useState, useTransition, type ReactNode } from "react";
 import { InitialsAvatar } from "@/components/initials-avatar";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -10,17 +10,21 @@ import { Input } from "@/components/ui/input";
 
 /** Search, filters and page live in the address, so Back, a reload and a shared link show the same list. */
 export function useListAddress() {
-  const router = useRouter(), path = usePathname(), params = useSearchParams();
+  const router = useRouter(), path = usePathname(), address = useSearchParams().toString();
   const [pending, start] = useTransition();
+  // A choice counts at once, before the list has arrived, so two quick choices do not undo each other.
+  const [chosen, choose] = useOptimistic(address);
+  const params = new URLSearchParams(chosen);
+  const go = (query: string, scroll = false) => start(() => { choose(query); router.replace(query ? `${path}?${query}` : path, { scroll }); });
   /** An empty value removes the entry. Any change but the page itself goes back to the first page. */
   function change(next: Record<string, string>) {
     const query = new URLSearchParams(params);
     if (!("page" in next)) query.delete("page");
     for (const [key, value] of Object.entries(next)) if (value) query.set(key, value); else query.delete(key);
-    start(() => router.replace(query.size ? `${path}?${query}` : path, { scroll: "page" in next }));
+    go(query.toString(), "page" in next);
   }
   const many = (key: string) => (params.get(key) ?? "").split(",").filter(Boolean);
-  return { get: (key: string) => params.get(key) ?? "", many, change, pending, clear: () => start(() => router.replace(path, { scroll: false })) };
+  return { get: (key: string) => params.get(key) ?? "", many, change, pending, clear: () => go("") };
 }
 
 /** Searches while people type, a moment after the last key. */
@@ -51,18 +55,9 @@ export function Pager({ page, pageSize, total, noun, onPage }: { page: number; p
   </nav>;
 }
 
-export function EmptyList({ icon: Icon, title, text, clear }: { icon: ComponentType<{ className?: string }>; title: string; text: string; clear?: () => void }) {
-  return <div data-empty-state={clear ? "filtered" : "initial"} className="grid justify-items-center gap-2 px-4 py-10 text-center">
-    <span aria-hidden="true" className="mb-2 grid size-10 place-items-center rounded-lg bg-muted text-muted-foreground"><Icon className="size-5" /></span>
-    <h2 data-empty-title="" className="text-base font-semibold">{title}</h2>
-    <p data-empty-description="" className="max-w-md text-sm text-muted-foreground">{text}</p>
-    {clear && <Button type="button" variant="outline" className="mt-2" onClick={clear}>Clear filters</Button>}
-  </div>;
-}
-
-export function PersonCell({ id, name, detail, badge }: { id: string; name: ReactNode; detail?: ReactNode; badge?: ReactNode }) {
+export function PersonCell({ id, label, name, detail, badge }: { id: string; /** The plain name, for the initials. */ label: string; name: ReactNode; detail?: ReactNode; badge?: ReactNode }) {
   return <div className="flex min-w-48 items-center gap-3">
-    <InitialsAvatar id={id} name={typeof name === "string" ? name : id} size="small" />
+    <InitialsAvatar id={id} name={label} size="small" />
     <div className="min-w-0 [overflow-wrap:anywhere]"><div className="flex flex-wrap items-center gap-2 font-medium">{name}{badge}</div>{detail && <div className="text-muted-foreground">{detail}</div>}</div>
   </div>;
 }

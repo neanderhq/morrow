@@ -1,10 +1,11 @@
 import { and, eq, sql } from "drizzle-orm";
 import { getMember } from "../../../../../server/access";
 import { getDb } from "../../../../../server/db";
-import { canChangeApplicationStage, isApplicationStage } from "../../../../../server/policy";
+import { canChangeApplicationStage, isApplicationStage, type ApplicationStage } from "../../../../../server/policy";
 import { canAccessApplication, isUuid } from "../../../../../server/recruiting";
 import { applications } from "../../../../../server/schema";
 import { recordApplicationStage } from "../../../../../server/application-stage";
+import { stageLabels } from "../../../../../server/stages";
 import { sameOrigin, unauthorized } from "../../../../../server/http";
 
 export async function PATCH(request: Request, context: { params: Promise<{ id: string }> }) {
@@ -13,7 +14,7 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
   if (!member) return unauthorized();
   const { id } = await context.params;
   if (!isUuid(id)) return Response.json({ error: "Application not found." }, { status: 404 });
-  const body = await request.json().catch(() => null) as { stage?: unknown } | null;
+  const body = await request.json().catch(() => null) as { stage?: unknown; from?: unknown } | null;
   const stage = body?.stage;
   if (!isApplicationStage(stage)) return Response.json({ error: "Choose a valid application stage." }, { status: 400 });
 
@@ -31,6 +32,8 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
       .where(and(eq(applications.id, id), eq(applications.workspaceId, member.workspaceId))).limit(1);
     if (!application) return { status: 404 as const, error: "Application not found." };
     if (application.stage === stage) return { status: 200 as const, stage: application.stage, changed: false as const };
+    if (body?.from !== undefined && body.from !== application.stage)
+      return { status: 409 as const, error: `Someone else moved this application to ${stageLabels[application.stage as ApplicationStage] ?? application.stage} in the meantime. Check it and choose again.` };
     const history = await recordApplicationStage(tx, {
       id, workspaceId: member.workspaceId, actorUserId: member.userId, currentStage: application.stage,
     }, stage);

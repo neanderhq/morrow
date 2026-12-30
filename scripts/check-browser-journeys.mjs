@@ -130,7 +130,7 @@ export async function checkBrowserJourneys(browser, admin, origin, jobId, mailbo
     const oversized = applicant.waitForResponse(response => response.url().endsWith('/applications') && response.request().method() === 'POST');
     await submit.press('Enter');
     assert.equal((await oversized).status(), 413);
-    await applicant.getByRole('alert').filter({ hasText: 'Resume must be 5 MB or smaller.' }).waitFor();
+    await applicant.getByRole('alert').filter({ hasText: 'Your résumé must be 5 MB or smaller.' }).waitFor();
     await applicant.waitForFunction(() => document.activeElement?.id === 'resume');
     assert.match(await resume.getAttribute('aria-describedby') || '', /\bresume-error\b/);
     assert.equal(await emailField.inputValue(), email);

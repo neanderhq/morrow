@@ -3,7 +3,7 @@
 import { useRef, useState, type ReactNode } from "react";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 
-type Question = { title: string; text: string; action: string; destructive?: boolean };
+import type { Question } from "../server/confirmations";
 
 /** Asks before a step that is hard to undo: `if (!await ask({...})) return`. Render `question` once. */
 export function useAsk(): [(question: Question) => Promise<boolean>, ReactNode] {

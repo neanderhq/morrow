@@ -8,7 +8,7 @@ import { canManageStaff, isHiringManagerAssignment, requiresHiringManagerReassig
 import { createActionToken, decryptActionToken, encryptActionToken, hashActionToken, invitationLinksForAdmin } from "../server/security.ts";
 import { invalidLoginResponse, INVALID_LOGIN_MESSAGE } from "../server/auth-feedback.ts";
 import { nextJobReopenState, nextJobState } from "../server/job-lifecycle.ts";
-import { applicationStageConfirmation, noteDeletionConfirmation, staffRoleChangeConfirmation } from "../server/confirmations.ts";
+import { noteDeletionQuestion, roleChangeWarning, stageQuestion } from "../server/confirmations.ts";
 import { candidateProfileName, parseCandidateSearch } from "../server/recruiting-validation.ts";
 import { APPLICATION_ATTEMPT_LIMIT, APPLICATION_CLIENT_ID_COOKIE, APPLICATION_SUBMISSION_LIMIT, APPLICATION_SUBMISSION_WINDOW_MS, applicationSubmissionClientKey, createRecruitingRateLimiter, issueApplicationClientIdentity, shouldAcceptApplicationSubmission, verifyApplicationClientIdentity } from "../server/application-rate-limit-policy.ts";
 import { MAX_APPLICATION_BYTES, createApplicationPost, readApplicationForm } from "../server/application-form-data.ts";
@@ -91,8 +91,8 @@ test("changing a Hiring Manager's role is blocked until assigned jobs are reassi
   assert.equal(requiresHiringManagerReassignment("interviewer", "recruiter", 2), false);
   assert.equal(isHiringManagerAssignment("hiring_manager", "manager-1", "manager-1"), true);
   assert.equal(isHiringManagerAssignment("interviewer", "manager-1", "manager-1"), false);
-  assert.match(staffRoleChangeConfirmation("Alex", "hiring_manager", "interviewer") ?? "", /Reassign this person's jobs/);
-  assert.match(staffRoleChangeConfirmation("Alex", "recruiter", "interviewer") ?? "", /Change Alex's role to Interviewer/);
+  assert.match(roleChangeWarning("hiring_manager", "interviewer"), /another hiring manager there first/);
+  assert.equal(roleChangeWarning("recruiter", "interviewer"), "");
 });
 
 test("job reopen restores Draft or Published instead of publishing every closed job", () => {
@@ -325,7 +325,7 @@ test("oversized application bodies are canceled before multipart parsing", async
     const result = await readApplicationForm(new Request("https://recruiting.example", init), consumeAttempt);
     assert.ok(result instanceof Response);
     assert.equal(result.status, 413);
-    assert.deepEqual(await result.json(), { error: "Resume must be 5 MB or smaller.", field: "resume" });
+    assert.deepEqual(await result.json(), { error: "Your résumé must be 5 MB or smaller.", field: "resume" });
     assert.equal(canceled, true);
     assert.equal(reads, contentLength === String(MAX_APPLICATION_BYTES + 1) ? 0 : 2);
   }
@@ -342,10 +342,11 @@ test("invalid login attempts use one generic response regardless of account look
 });
 
 test("sensitive application outcomes and note deletion require confirmation", () => {
-  assert.match(applicationStageConfirmation("hired") ?? "", /Move this application to Hired/);
-  assert.match(applicationStageConfirmation("rejected") ?? "", /Move this application to Rejected/);
-  assert.equal(applicationStageConfirmation("screening"), null);
-  assert.match(noteDeletionConfirmation, /cannot be undone/);
+  assert.match(stageQuestion("Alex", "offer", "hired")?.title ?? "", /Mark Alex as hired/);
+  assert.match(stageQuestion("Alex", "offer", "rejected")?.title ?? "", /Reject Alex/);
+  assert.match(stageQuestion("Alex", "hired", "offer")?.text ?? "", /marked as hired now/);
+  assert.equal(stageQuestion("Alex", "applied", "screening"), null);
+  assert.match(noteDeletionQuestion.text, /cannot come back/);
 });
 
 test("candidate search trims text and enforces the input limit", () => {

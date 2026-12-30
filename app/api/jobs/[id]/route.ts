@@ -30,7 +30,11 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
   if (parsed.data.interviewerIds.some((userId) => !staff.some((row) => row.userId === userId && row.role === "interviewer"))) {
     return Response.json({ error: "Choose only active Interviewers from this workspace." }, { status: 400 });
   }
-  await db.transaction(async (tx) => {
+  const opened = typeof (body as { updatedAt?: unknown }).updatedAt === "string" ? Date.parse((body as { updatedAt: string }).updatedAt) : null;
+  const saved = await db.transaction(async (tx) => {
+    // The form says which version it started from, so nobody overwrites a colleague without knowing.
+    const [now] = await tx.select({ updatedAt: jobs.updatedAt }).from(jobs).where(and(eq(jobs.id, id), eq(jobs.workspaceId, member.workspaceId))).for("update").limit(1);
+    if (!now || opened !== null && now.updatedAt.getTime() !== opened) return false;
     await tx.update(jobs).set({
       title: parsed.data.title,
       department: parsed.data.department,
@@ -49,6 +53,8 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
       workspaceId: member.workspaceId, actorUserId: member.userId, action: "job.edited", entityType: "job", entityId: id,
       details: { title: parsed.data.title },
     });
+    return true;
   });
+  if (!saved) return Response.json({ error: "Someone else changed this job while you were editing. Your text is still here: copy what you need, close this and open the job again." }, { status: 409 });
   return Response.json({ success: true });
 }

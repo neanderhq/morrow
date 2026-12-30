@@ -71,7 +71,7 @@ export function ApplicationForm({ jobId, emailOn }: { jobId: string; emailOn: bo
     }} /></div><div className="grid gap-2"><Label htmlFor="phone">Phone <span className="font-normal text-muted-foreground">(optional)</span></Label><Input id="phone" name="phone" type="tel" autoComplete="tel" maxLength={50} value={values.phone} onChange={(event) => setValues({ ...values, phone: event.target.value })} /></div></div>
     <div className="grid gap-2"><Label htmlFor="portfolioUrl">LinkedIn or portfolio link <span className="font-normal text-muted-foreground">(optional)</span></Label><Input id="portfolioUrl" name="portfolioUrl" type="url" placeholder="https://" maxLength={2048} value={values.portfolioUrl} onChange={(event) => setValues({ ...values, portfolioUrl: event.target.value })} /></div>
     <div className="grid min-w-0 gap-2">
-      <Label htmlFor="resume">Resume</Label>
+      <Label htmlFor="resume">Résumé</Label>
       <p id="resume-hint" className="text-sm text-muted-foreground">Required. PDF or DOCX, up to 5 MB.</p>
       <Input
         ref={resumeInput}

@@ -10,15 +10,15 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
   const member = await getMember(request.headers);
   if (!member) return unauthorized();
   const { id } = await context.params;
-  if (!isUuid(id)) return Response.json({ error: "Resume not found." }, { status: 404 });
+  if (!isUuid(id)) return Response.json({ error: "Résumé not found." }, { status: 404 });
   const [application] = await getDb().select({
     jobId: applications.jobId,
     resumeData: applications.resumeData,
     resumeName: applications.resumeName,
     resumeType: applications.resumeType,
   }).from(applications).where(and(eq(applications.id, id), eq(applications.workspaceId, member.workspaceId))).limit(1);
-  if (!application) return Response.json({ error: "Resume not found." }, { status: 404 });
-  if (!await canAccessApplication(member, application.jobId)) return Response.json({ error: "You do not have access to this resume." }, { status: 403 });
+  if (!application) return Response.json({ error: "Résumé not found." }, { status: 404 });
+  if (!await canAccessApplication(member, application.jobId)) return Response.json({ error: "You do not have access to this résumé." }, { status: 403 });
   if (!application.resumeData) return Response.json({ error: "No resume is stored for this application." }, { status: 404 });
   const filename = safeResumeFilename(application.resumeName || "resume", application.resumeType);
   const bytes = new Uint8Array(application.resumeData.byteLength);

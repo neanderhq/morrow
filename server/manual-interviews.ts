@@ -1,6 +1,6 @@
 import { and, desc, eq, inArray, lt, ne, or, gt, isNull } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
-import { canonicalTimeZone, resolveWallTime } from "@/lib/interview-time";
+import { canonicalTimeZone, hasPassed, resolveWallTime } from "@/lib/interview-time";
 import { assignedInterviewers, canReviewApplication, lockRecruitingRecord, problem, type ApplicationWorkspace } from "./application-workspace";
 import { getDb } from "./db";
 import { canManageJobs } from "./policy";
@@ -44,8 +44,9 @@ export async function changeInterview(scope: ApplicationWorkspace, body: Record<
   const details = startsAt && endsAt && timeZone && typeof interviewerId === "string"
     ? { scheduledAt: startsAt, endsAt, timeZone, location, interviewerId } : null;
   if (action !== "cancel") {
-    if (!timeZone) return problem("Choose a valid IANA time zone, such as Asia/Kolkata.");
-    if (!startsAt || !endsAt) return problem("Choose unambiguous start and end times in the selected time zone.");
+    if (!timeZone) return problem("Choose a time zone from the list.");
+    if (!startsAt || !endsAt) return problem("This time does not exist in the chosen time zone, or exists twice, because the clocks change. Choose another one.");
+    if (hasPassed(startsAt)) return problem("This time has passed. Choose a later one.");
     if (endsAt <= startsAt || endsAt.getTime() - startsAt.getTime() > 8 * 60 * 60 * 1000)
       return problem("End time must follow the start time by eight hours or less.");
     if (!details || !location || location.length > 300 || /[\x00-\x1f]/.test(location))
@@ -60,7 +61,7 @@ export async function changeInterview(scope: ApplicationWorkspace, body: Record<
     if (action !== "schedule" && !existing) return problem("Interview not found.", 404);
     if (action === "cancel" && existing.status === "cancelled") return;
     if (action !== "schedule" && body.revision !== existing.revision)
-      return problem("The interview changed. Reload before making another update.", 409);
+      return problem("Someone else changed this interview. Reload the page and try again.", 409);
 
     if (action === "cancel") {
       await tx.update(interviews).set({ status: "cancelled", revision: existing.revision + 1 }).where(byId);
@@ -85,7 +86,7 @@ export async function changeInterview(scope: ApplicationWorkspace, body: Record<
         eq(interviews.status, "scheduled"), ne(interviews.id, id), lt(interviews.scheduledAt, details.endsAt),
         or(gt(interviews.endsAt, details.scheduledAt), and(isNull(interviews.endsAt), gt(interviews.scheduledAt, details.scheduledAt))),
       )).limit(1);
-      if (conflict) return problem("This interviewer already has a Neander Recruiting booking in that time range.", 409);
+      if (conflict) return problem("This person already has an interview at that time.", 409);
       if (existing) {
         await tx.update(interviews).set({ ...details, revision: existing.revision + 1 }).where(byId);
       } else {

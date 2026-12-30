@@ -41,9 +41,9 @@ async function validateApplication(form: FormData) {
   if (phone.length > 50) return response("Phone number must be 50 characters or fewer.", 400);
   if (!validWebUrl(portfolioUrl)) return response("Enter a valid LinkedIn or portfolio link starting with http:// or https://.", 400);
   if (coverNote.length > 2000) return response("Cover note must be 2,000 characters or fewer.", 400);
-  if (!file || typeof file === "string" || typeof file.arrayBuffer !== "function") return resumeError("Choose a PDF or DOCX resume file.");
-  if (file.size === 0) return resumeError("Choose a resume file; the selected file is empty.");
-  if (file.size > MAX_RESUME_BYTES) return resumeError("Resume must be 5 MB or smaller.");
+  if (!file || typeof file === "string" || typeof file.arrayBuffer !== "function") return resumeError("Choose a PDF or DOCX résumé file.");
+  if (file.size === 0) return resumeError("This file is empty. Choose your résumé again.");
+  if (file.size > MAX_RESUME_BYTES) return resumeError("Your résumé must be 5 MB or smaller.");
   const fileBytes = Buffer.from(await file.arrayBuffer());
   const validation = validateResumeBytes(fileBytes);
   if (!validation.ok) return resumeError(validation.error);

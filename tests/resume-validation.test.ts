@@ -73,7 +73,7 @@ function makePdf() {
 }
 
 test("resume validation checks empty, actual PDF signature, and size boundaries", () => {
-  assert.deepEqual(validateResumeBytes(Buffer.alloc(0)), { ok: false, error: "Choose a resume file; the selected file is empty." });
+  assert.deepEqual(validateResumeBytes(Buffer.alloc(0)), { ok: false, error: "This file is empty. Choose your résumé again." });
   assert.deepEqual(validateResumeBytes(makePdf()), { ok: true, type: "pdf" });
   assert.equal(validateResumeBytes(Buffer.from("%PDF-1.7\njust a text file")).ok, false);
   assert.equal(validateResumeBytes(Buffer.from("%PDF-1.7\ntrailer << /Root 1 0 R >>\nstartxref\n0\n%%EOF\n")).ok, false);

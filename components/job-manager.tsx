@@ -1,244 +1,154 @@
 "use client";
-import { PageHeading } from "@/components/app-shell";
-import { CollectionLoading } from "./collection-loading";
 
+import { BriefcaseBusiness, LoaderCircle, Plus } from "lucide-react";
 import Link from "next/link";
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { useRouter } from "next/navigation";
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { PageHeading } from "@/components/app-shell";
+import { useAsk } from "@/components/ask";
+import { InitialsAvatar } from "@/components/initials-avatar";
+import { EmptyList } from "@/components/empty-list";
+import { ListSearch, Pager, RowMenu, useListAddress } from "@/components/list-parts";
+import { MultiSelect } from "@/components/multi-select";
+import { RecordDrawer } from "@/components/record-drawer";
+import { SearchSelect } from "@/components/search-select";
+import { clearToast, toast } from "@/components/toast";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent } from "@/components/ui/card";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Textarea } from "@/components/ui/textarea";
 import { copyTextToClipboard } from "@/lib/copy-to-clipboard";
-import type { StaffRole } from "../server/policy";
+import { send } from "@/lib/send";
+import { useUnsaved } from "@/lib/unsaved";
 
+type Employment = "full_time" | "part_time" | "contract";
 type Job = {
-  id: string;
-  title: string;
-  department: string | null;
-  location: string;
-  employmentType: "full_time" | "part_time" | "contract";
-  remote: boolean;
-  description: string;
-  hiringManagerId: string | null;
-  hiringManagerName: string | null;
-  interviewerIds: string[];
-  state: "draft" | "published" | "closed";
-  applicationCount: number;
+  id: string; title: string; department: string | null; location: string; employmentType: Employment; remote: boolean; description: string;
+  hiringManagerId: string | null; hiringManagerName: string | null; interviewerIds: string[]; bookedInterviews: Record<string, number>;
+  state: "draft" | "published" | "closed"; reopenState: string | null; updatedAt: Date; applicationCount: number;
 };
-type StaffOption = { id: string; name: string; email: string };
-type Event = { id: string; action: string; createdAt: string; actorName: string | null; details: Record<string, unknown> };
-type JobDraft = Omit<Job, "id" | "hiringManagerName" | "state" | "applicationCount"> & { id?: string; interviewerIds: string[] };
+type Person = { id: string; name: string; email: string };
+type Draft = Pick<Job, "title" | "location" | "employmentType" | "remote" | "description" | "interviewerIds"> & { department: string; hiringManagerId: string };
 
-const emptyDraft = (): JobDraft => ({
-  title: "", department: "", location: "", employmentType: "full_time", remote: false,
-  description: "", hiringManagerId: "", interviewerIds: [],
-});
+const employment: Record<Employment, string> = { full_time: "Full time", part_time: "Part time", contract: "Contract" };
+const states = { draft: ["Draft", "neutral"], published: ["Published", "success"], closed: ["Closed", "warning"] } as const;
+const blank: Draft = { title: "", department: "", location: "", employmentType: "full_time", remote: false, description: "", hiringManagerId: "", interviewerIds: [] };
+const draftOf = (job: Job): Draft => ({ title: job.title, department: job.department ?? "", location: job.location, employmentType: job.employmentType, remote: job.remote, description: job.description, hiringManagerId: job.hiringManagerId ?? "", interviewerIds: job.interviewerIds });
+const applications = (count: number) => `${count} ${count === 1 ? "application" : "applications"}`;
+const pageSize = 25;
 
-const stateLabel = (state: Job["state"]) => state[0].toUpperCase() + state.slice(1);
-const employmentLabel = (type: Job["employmentType"]) => ({ full_time: "Full time", part_time: "Part time", contract: "Contract" })[type];
+function JobDrawer({ job, open, people, close, ask }: { job: Job | null; open: boolean; people: { hiringManagers: Person[]; interviewers: Person[] }; close: () => void; ask: ReturnType<typeof useAsk>[0] }) {
+  const router = useRouter();
+  const [start] = useState(() => job ? draftOf(job) : blank);
+  const [draft, setDraft] = useState(start), [saving, setSaving] = useState(false), [error, setError] = useState("");
+  const alert = useRef<HTMLParagraphElement>(null);
+  const dirty = open && JSON.stringify(draft) !== JSON.stringify(start);
+  useUnsaved(dirty);
+  useEffect(() => { if (error) alert.current?.focus(); }, [error]);
+  const set = (change: Partial<Draft>) => setDraft((now) => ({ ...now, ...change }));
+  const person = (one: Person) => ({ value: one.id, label: one.name, detail: one.email });
 
-export function JobManager({ role }: { role: StaffRole }) {
-  const canManage = role === "admin" || role === "recruiter";
-  const [jobs, setJobs] = useState<Job[]>([]);
-  const [filter, setFilter] = useState("all");
-  const [draft, setDraft] = useState<JobDraft | null>(null);
-  const [managers, setManagers] = useState<StaffOption[]>([]);
-  const [interviewers, setInterviewers] = useState<StaffOption[]>([]);
-  const [events, setEvents] = useState<Event[]>([]);
-  const [error, setError] = useState("");
-  const [editorError, setEditorError] = useState("");
-  const [message, setMessage] = useState("");
-  const jobTitle = useRef<HTMLInputElement>(null);
-  const editorAlert = useRef<HTMLParagraphElement>(null);
-  const createTrigger = useRef<HTMLButtonElement>(null);
-  const editorTrigger = useRef<HTMLButtonElement | null>(null);
-  const jobsRequest = useRef(0);
-  const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
-  const [pendingJob, setPendingJob] = useState("");
-
-  const loadJobs = useCallback(async (showLoading = true) => {
-    const request = ++jobsRequest.current;
-    if (showLoading) setLoading(true);
-    setError("");
-    const query = filter === "all" ? "" : `?status=${filter}`;
-    try {
-      const response = await fetch(`/api/jobs${query}`, { cache: "no-store" });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error || "Jobs could not be loaded.");
-      if (request === jobsRequest.current) setJobs(data.jobs);
-    } catch (loadError) {
-      if (request === jobsRequest.current) setError(loadError instanceof Error ? loadError.message : "Jobs could not be loaded.");
-    } finally {
-      if (request === jobsRequest.current) setLoading(false);
-    }
-  }, [filter]);
-
-  useEffect(() => { void loadJobs(); }, [loadJobs]);
-
-  useEffect(() => {
-    if (!canManage) return;
-    void fetch("/api/jobs/options", { cache: "no-store" }).then(async (response) => {
-      const data = await response.json();
-      if (response.ok) {
-        setManagers(data.hiringManagers);
-        setInterviewers(data.interviewers);
-      }
-    }).catch(() => setError("Staff assignment options could not be loaded."));
-    if (role === "admin") {
-      void fetch("/api/audit", { cache: "no-store" }).then(async (response) => {
-        const data = await response.json();
-        if (response.ok) setEvents(data.events);
-      }).catch(() => setError("The audit trail could not be loaded."));
-    }
-  }, [canManage, role]);
-
-  useEffect(() => {
-    if (editorError) editorAlert.current?.focus();
-  }, [editorError]);
-
-  function openEditor(nextDraft: JobDraft, trigger: HTMLButtonElement) {
-    editorTrigger.current = trigger;
-    setEditorError("");
-    setMessage("");
-    setDraft(nextDraft);
-  }
-
-  function editJob(job: Job, trigger: HTMLButtonElement) {
-    openEditor({
-      id: job.id, title: job.title, department: job.department || "", location: job.location,
-      employmentType: job.employmentType, remote: job.remote, description: job.description,
-      hiringManagerId: job.hiringManagerId || "", interviewerIds: job.interviewerIds,
-    }, trigger);
-  }
-
-  async function saveJob(event: FormEvent<HTMLFormElement>) {
+  async function save(event: FormEvent) {
     event.preventDefault();
-    if (!draft || saving) return;
-    setSaving(true);
-    setEditorError("");
+    if (saving) return;
+    const leaving = job ? people.interviewers.filter((one) => job.interviewerIds.includes(one.id) && !draft.interviewerIds.includes(one.id) && job.bookedInterviews[one.id]) : [];
+    if (job && leaving.length && !await ask({ title: "Remove an interviewer with booked interviews?", action: "Save anyway",
+      text: `${leaving.map((one) => `${one.name} has ${job.bookedInterviews[one.id]} booked`).join(", ")} for this job. The bookings stay in the plan, but ${leaving.length === 1 ? "this person" : "these people"} can no longer open the applications.` })) return;
+    setSaving(true); setError("");
     try {
-      const response = await fetch(draft.id ? `/api/jobs/${draft.id}` : "/api/jobs", {
-        method: draft.id ? "PATCH" : "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...draft, hiringManagerId: draft.hiringManagerId || null }),
-      });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error || "Job could not be saved.");
-    } catch (saveError) {
-      setEditorError(saveError instanceof Error ? saveError.message : "Job could not be saved.");
-      return;
-    } finally {
-      setSaving(false);
-    }
-
-    setDraft(null);
-    setMessage(draft.id ? "Job changes saved." : "Draft created.");
-    if (!draft.id && filter !== "all" && filter !== "draft") {
-      setFilter("draft");
-    } else {
-      void loadJobs(false);
-    }
-    if (role === "admin") {
-      void fetch("/api/audit", { cache: "no-store" }).then(async (auditResponse) => {
-        if (!auditResponse.ok) throw new Error();
-        setEvents((await auditResponse.json()).events);
-      }).catch(() => setError("The audit trail could not be refreshed."));
-    }
+      await send(job ? `/api/jobs/${job.id}` : "/api/jobs", job ? "PATCH" : "POST", { ...draft, hiringManagerId: draft.hiringManagerId || null, ...(job ? { updatedAt: job.updatedAt } : {}) });
+      toast(job ? "Job saved" : "Draft created. Publish it when it is ready.");
+      close();
+      router.refresh();
+    } catch (failure) { setError((failure as Error).message); } finally { setSaving(false); }
   }
+  return <RecordDrawer open={open} close={close} title={job ? "Edit job" : "New job"} unsaved={dirty} saving={saving}
+    footer={<Button type="submit" form="job-form" disabled={saving}>{saving && <LoaderCircle className="animate-spin" aria-hidden="true" />}{job ? "Save changes" : "Create draft"}</Button>}>
+    <form id="job-form" className="grid min-w-0 gap-4" onSubmit={save}>
+      {error && <p ref={alert} tabIndex={-1} role="alert" className="rounded-lg bg-destructive/10 px-4 py-3 text-sm text-destructive outline-none">{error}</p>}
+      <div className="grid gap-2"><Label htmlFor="job-title">Job title</Label><Input id="job-title" required minLength={2} maxLength={140} value={draft.title} onChange={(event) => set({ title: event.target.value })} /></div>
+      <div className="grid gap-4 sm:grid-cols-2">
+        <div className="grid gap-2"><Label htmlFor="job-location">Location</Label><Input id="job-location" required maxLength={140} placeholder="City or country" value={draft.location} onChange={(event) => set({ location: event.target.value })} /></div>
+        <div className="grid gap-2"><Label htmlFor="job-department">Department (optional)</Label><Input id="job-department" maxLength={100} value={draft.department} onChange={(event) => set({ department: event.target.value })} /></div>
+      </div>
+      <div className="grid gap-2"><Label htmlFor="job-employment">Employment type</Label>
+        <Select value={draft.employmentType} onValueChange={(value) => set({ employmentType: value as Employment })}><SelectTrigger id="job-employment" className="w-full"><SelectValue /></SelectTrigger><SelectContent position="popper">{Object.entries(employment).map(([value, label]) => <SelectItem key={value} value={value}>{label}</SelectItem>)}</SelectContent></Select></div>
+      <div className="flex min-h-9 items-center gap-3"><Checkbox id="job-remote" checked={draft.remote} onCheckedChange={(on) => set({ remote: on === true })} /><Label htmlFor="job-remote">People can work remotely</Label></div>
+      <div className="grid gap-2"><Label htmlFor="job-manager">Hiring manager (optional)</Label>
+        <SearchSelect id="job-manager" label="Hiring manager" empty="Nobody yet" many="people" clearable className="w-full" options={people.hiringManagers.map(person)} value={draft.hiringManagerId ? [draft.hiringManagerId] : []} onChange={([value = ""]) => set({ hiringManagerId: value })} /></div>
+      <div className="grid gap-2"><Label htmlFor="job-interviewers">Interviewers (optional)</Label>
+        {people.interviewers.length ? <SearchSelect id="job-interviewers" label="Interviewers" empty="Nobody yet" many="people" multiple className="w-full" options={people.interviewers.map(person)} value={draft.interviewerIds} onChange={(interviewerIds) => set({ interviewerIds })} />
+          : <p className="text-sm text-muted-foreground">Nobody here is an interviewer yet. An admin invites people under Settings.</p>}</div>
+      <div className="grid gap-2"><Label htmlFor="job-description">Description</Label><Textarea id="job-description" aria-describedby="job-description-help" required minLength={10} maxLength={20000} rows={12} value={draft.description} onChange={(event) => set({ description: event.target.value })} />
+        <p id="job-description-help" className="text-sm text-muted-foreground">Start a line with # for a heading or with - for a list. An empty line starts a new paragraph.</p></div>
+    </form>
+  </RecordDrawer>;
+}
 
-  async function transition(job: Job, action: "publish" | "close" | "reopen") {
-    setPendingJob(job.id);
-    setError("");
-    setMessage("");
-    try {
-      const response = await fetch(`/api/jobs/${job.id}/status`, {
-        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action }),
-      });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error || "Job status could not be changed.");
-      await loadJobs();
-      if (role === "admin") {
-        const auditResponse = await fetch("/api/audit", { cache: "no-store" });
-        const auditData = await auditResponse.json();
-        if (auditResponse.ok) setEvents(auditData.events);
-      }
-    } catch (transitionError) {
-      setError(transitionError instanceof Error ? transitionError.message : "Job status could not be changed.");
-    } finally {
-      setPendingJob("");
-    }
+export function JobManager({ jobs, people, canManage }: { jobs: Job[]; people: { hiringManagers: Person[]; interviewers: Person[] }; canManage: boolean }) {
+  const router = useRouter(), address = useListAddress();
+  const [editing, setEditing] = useState<{ key: number; job: Job | null; open: boolean }>({ key: 0, job: null, open: false });
+  const [error, setError] = useState(""), [working, setWorking] = useState("");
+  const [ask, question] = useAsk();
+  const edit = (job: Job | null) => setEditing((now) => ({ key: now.key + 1, job, open: true }));
+  const filtered = Boolean(address.get("search") || address.get("status"));
+  const page = Math.min(Math.max(1, Number(address.get("page")) || 1), Math.max(1, Math.ceil(jobs.length / pageSize)));
+
+  async function change(job: Job, action: "publish" | "close" | "reopen") {
+    const publicAgain = job.reopenState !== "draft";
+    const words = {
+      publish: { title: `Publish ${job.title}?`, text: "It appears on your careers page and people can apply.", action: "Publish", done: "Job published" },
+      close: { title: `Close ${job.title}?`, text: `${job.state === "published" ? "It leaves your careers page and nobody can apply. " : ""}${job.applicationCount ? `Its ${applications(job.applicationCount)} stay. New interviews and scorecards wait until you reopen it.` : "You can reopen it later."}`, action: "Close job", done: "Job closed" },
+      reopen: { title: `Reopen ${job.title}?`, text: publicAgain ? "It appears on your careers page again and people can apply." : "It becomes a draft again. Nobody outside sees it.", action: "Reopen", done: publicAgain ? "Job reopened and public again" : "Job is a draft again" },
+    }[action];
+    if (!await ask({ title: words.title, text: words.text, action: words.action, destructive: action === "close" })) return;
+    setWorking(job.id); setError(""); clearToast();
+    try { await send(`/api/jobs/${job.id}/status`, "POST", { action }); toast(words.done); } catch (failure) { setError((failure as Error).message); } finally { setWorking(""); router.refresh(); }
   }
-
-  async function copyApplicationLink(job: Job) {
+  async function copy(job: Job) {
     setError("");
-    setMessage("");
-    const url = new URL(`/careers/${job.id}`, window.location.origin).href;
-    if (await copyTextToClipboard(url)) setMessage("Application link copied.");
-    else setError("Copy was blocked. Open the public posting and copy the address from your browser.");
+    if (await copyTextToClipboard(new URL(`/careers/${job.id}`, location.origin).href)) toast("Link copied. Share it with applicants.");
+    else setError("Copying was blocked. Open the public page and copy its address.");
   }
 
   return <>
-    <PageHeading title="Jobs" description="Open roles, hiring teams, and applications in your workspace.">
-      {canManage && <Button ref={createTrigger} type="button" aria-haspopup="dialog" onClick={(event) => openEditor(emptyDraft(), event.currentTarget)}>Create job</Button>}
-    </PageHeading>
-    <div className="grid min-w-0 grid-cols-1 gap-6">
-    {error && <p role="alert" className="rounded-md border border-destructive/40 bg-destructive/5 px-4 py-3 text-sm text-destructive">{error}</p>}
-    {message && <p role="status" className="text-sm font-medium text-success">{message}</p>}
-    <Dialog open={draft !== null} onOpenChange={(open) => { if (!open && !saving) setDraft(null); }}>
-      {draft && <DialogContent
-        className="max-h-[calc(100dvh-2rem)] grid-cols-1 overflow-x-hidden overflow-y-auto overscroll-contain p-4 sm:max-w-2xl sm:p-6"
-        showCloseButton={false}
-        onOpenAutoFocus={(event) => {
-          event.preventDefault();
-          jobTitle.current?.focus();
-        }}
-        onCloseAutoFocus={(event) => {
-          event.preventDefault();
-          const trigger = editorTrigger.current;
-          (trigger?.isConnected ? trigger : createTrigger.current)?.focus();
-        }}
-      >
-        <DialogHeader className="text-left">
-          <DialogTitle>{draft.id ? "Edit job" : "Create a job"}</DialogTitle>
-          <DialogDescription>{draft.id ? "Update the role and its hiring team." : "Save a draft to review before publishing."}</DialogDescription>
-        </DialogHeader>
-        <form className="grid min-w-0 grid-cols-1 gap-4" onSubmit={saveJob}>
-          {editorError && <p ref={editorAlert} tabIndex={-1} role="alert" className="rounded-md border border-destructive/40 bg-destructive/5 px-4 py-3 text-sm text-destructive">{editorError}</p>}
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <div className="grid gap-2"><Label htmlFor="job-title">Job title</Label><Input ref={jobTitle} id="job-title" required maxLength={140} value={draft.title} onChange={(event) => setDraft({ ...draft, title: event.target.value })} /></div>
-            <div className="grid gap-2"><Label htmlFor="job-department">Department</Label><Input id="job-department" maxLength={100} value={draft.department || ""} onChange={(event) => setDraft({ ...draft, department: event.target.value })} /></div>
-            <div className="grid gap-2"><Label htmlFor="job-location">Location</Label><Input id="job-location" required maxLength={140} placeholder="City, State or country" value={draft.location} onChange={(event) => setDraft({ ...draft, location: event.target.value })} /></div>
-            <div className="grid gap-2"><Label htmlFor="job-employment">Employment type</Label><select id="job-employment" className="h-9 w-full min-w-0 rounded-md border border-input bg-background px-3 text-sm" value={draft.employmentType} onChange={(event) => setDraft({ ...draft, employmentType: event.target.value as JobDraft["employmentType"] })}><option value="full_time">Full time</option><option value="part_time">Part time</option><option value="contract">Contract</option></select></div>
-            <div className="grid gap-2"><Label htmlFor="job-manager">Hiring manager</Label><select id="job-manager" aria-describedby="job-manager-help" className="h-9 w-full min-w-0 rounded-md border border-input bg-background px-3 text-sm" value={draft.hiringManagerId || ""} onChange={(event) => setDraft({ ...draft, hiringManagerId: event.target.value })}><option value="">Unassigned</option>{managers.map((person) => <option key={person.id} value={person.id}>{person.name} ({person.email})</option>)}</select><p id="job-manager-help" className="text-xs text-muted-foreground">Optional. You can assign an active Hiring Manager later.</p></div>
-            <label className="flex min-h-10 items-center gap-3 text-sm"><input type="checkbox" checked={draft.remote} onChange={(event) => setDraft({ ...draft, remote: event.target.checked })} />Remote option</label>
-          </div>
-          <fieldset className="grid min-w-0 gap-2"><legend className="mb-2 text-sm font-medium">Interviewers assigned to this job</legend><div className="grid gap-2 sm:grid-cols-2">{interviewers.length ? interviewers.map((person) => <label key={person.id} className="flex min-w-0 flex-wrap items-center gap-2 text-sm"><input type="checkbox" checked={draft.interviewerIds.includes(person.id)} onChange={(event) => setDraft({ ...draft, interviewerIds: event.target.checked ? [...draft.interviewerIds, person.id] : draft.interviewerIds.filter((id) => id !== person.id) })} />{person.name} <span className="min-w-0 wrap-anywhere text-muted-foreground">{person.email}</span></label>) : <p className="text-sm text-muted-foreground">Invite an interviewer under Settings, People, before assigning one.</p>}</div></fieldset>
-          <div className="grid gap-2"><Label htmlFor="job-description">Description</Label><Textarea id="job-description" required minLength={10} maxLength={20000} rows={8} value={draft.description} onChange={(event) => setDraft({ ...draft, description: event.target.value })} /></div>
-          <DialogFooter>
-            <Button type="button" variant="outline" disabled={saving} onClick={() => setDraft(null)}>Cancel</Button>
-            <Button type="submit" disabled={saving}>{saving ? "Saving…" : draft.id ? "Save changes" : "Create draft"}</Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>}
-    </Dialog>
-
-    <div className="flex flex-wrap items-end justify-between gap-3"><div><h2 className="text-base font-semibold">Openings</h2><p className="mt-1 text-sm text-muted-foreground">{canManage ? "Manage job details and lifecycle." : "Only jobs assigned to you are shown."}</p></div><div className="grid gap-1.5"><Label htmlFor="job-filter">Filter by status</Label><Select value={filter} onValueChange={setFilter}><SelectTrigger id="job-filter" className="min-w-40"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">All statuses</SelectItem><SelectItem value="draft">Draft</SelectItem><SelectItem value="published">Published</SelectItem><SelectItem value="closed">Closed</SelectItem></SelectContent></Select></div></div>
-    {loading ? <CollectionLoading label="Loading jobs…" /> : jobs.length === 0 ? <Card className="py-0"><CardContent className="px-6 py-12 text-center"><h3 className="text-sm font-semibold">No jobs match this filter</h3><p className="mt-2 text-muted-foreground">{canManage ? "Create a draft to get started." : "You’ll see jobs here when you’re assigned to them."}</p></CardContent></Card> : <div data-panel="" data-records="">{jobs.map((job) => <article id={`job-${job.id}`} key={job.id}><div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><h3 className="min-w-0 wrap-anywhere text-sm font-semibold">{job.title}</h3><Badge variant="secondary">{stateLabel(job.state)}</Badge>{job.remote && <Badge variant="outline">Remote</Badge>}</div><p className="mt-1 wrap-anywhere text-sm text-muted-foreground">{[job.department, job.location, employmentLabel(job.employmentType), job.hiringManagerName ? `Hiring manager: ${job.hiringManagerName}` : "No hiring manager"].filter(Boolean).join(" · ")}</p><p className="mt-2 text-sm"><Link className="text-primary underline underline-offset-4" href={`/applications?job=${job.id}`}>{job.applicationCount} {job.applicationCount === 1 ? "application" : "applications"}</Link></p></div><div className="flex flex-wrap gap-2 md:max-w-[50%] md:justify-end">{canManage ? <>
-        <Button type="button" size="sm" variant="outline" aria-haspopup="dialog" aria-label={`Edit ${job.title}`} onClick={(event) => editJob(job, event.currentTarget)}>Edit</Button>
-        {job.state === "draft" && <Button type="button" size="sm" onClick={() => void transition(job, "publish")} disabled={pendingJob === job.id}>Publish</Button>}
-        {job.state !== "closed" && <Button type="button" size="sm" variant="outline" onClick={() => void transition(job, "close")} disabled={pendingJob === job.id}>Close</Button>}
-        {job.state === "closed" && <Button type="button" size="sm" onClick={() => void transition(job, "reopen")} disabled={pendingJob === job.id}>Reopen</Button>}
-        {job.state === "published" && <>
-          <Button variant="outline" size="sm" asChild><Link href={`/careers/${job.id}`} target="_blank" rel="noopener">Open public posting</Link></Button>
-          <Button type="button" size="sm" variant="outline" onClick={() => void copyApplicationLink(job)}>Copy application link</Button>
-        </>}
-      </> : <Link className="text-sm text-primary underline underline-offset-4" href={`/applications?job=${job.id}`}>View applications</Link>}</div></article>)}</div>}
-
-    {role === "admin" && <section className="grid gap-3 border-t pt-6"><div className="flex flex-wrap items-start justify-between gap-3"><div><h2 className="text-base font-semibold">Recent audit activity</h2><p className="mt-1 text-sm text-muted-foreground">Job changes and new applications, recorded with an actor and time.</p></div><Link className="text-sm font-medium text-primary underline underline-offset-4" href="/settings/audit">View full Audit</Link></div>{events.length ? <div className="divide-y rounded-lg border">{events.slice(0, 20).map((event) => <div key={event.id} className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-sm"><span className="min-w-0 wrap-anywhere"><strong className="font-medium">{event.actorName || "Candidate"}</strong> · {event.action.replaceAll(".", " ")}{typeof event.details.title === "string" ? ` · ${event.details.title}` : typeof event.details.jobTitle === "string" ? ` · ${event.details.jobTitle}` : ""}{typeof event.details.applicantEmail === "string" ? ` · ${event.details.applicantEmail}` : ""}</span><time className="text-muted-foreground" dateTime={event.createdAt}>{new Date(event.createdAt).toLocaleString()}</time></div>)}</div> : <p className="text-sm text-muted-foreground">No recruiting activity recorded yet.</p>}</section>}
-  </div></>;
+    <PageHeading title="Jobs" description={canManage ? "Every opening, who is responsible and how many people applied." : "The openings you are assigned to."} />
+    <div className="grid min-w-0 gap-4" aria-busy={address.pending}>
+      {error && <p role="alert" className="rounded-lg bg-destructive/10 px-4 py-3 text-sm text-destructive">{error}</p>}
+      <div data-list-tools="">
+        <MultiSelect label="Status" all="All statuses" many="statuses" className="md:w-40" options={Object.entries(states).map(([value, [label]]) => ({ value, label }))} value={address.many("status")} onChange={(next) => address.change({ status: next.join(",") })} />
+        <ListSearch label="Search jobs" placeholder="Search jobs" value={address.get("search")} onChange={(search) => address.change({ search })} />
+        {canManage && <Button type="button" onClick={() => edit(null)}><Plus />New job</Button>}
+      </div>
+      <div data-table-frame="" role="region" aria-label="Jobs" tabIndex={0} className="overflow-x-auto">
+        {jobs.length > 0 && <Table>
+          <TableHeader><TableRow><TableHead data-list-count="" className="whitespace-nowrap">{jobs.length} {jobs.length === 1 ? "job" : "jobs"}</TableHead><TableHead>Hiring manager</TableHead><TableHead>Status</TableHead><TableHead className="text-right">Applications</TableHead><TableHead className="w-10 text-right"><span className="sr-only">Actions</span></TableHead></TableRow></TableHeader>
+          <TableBody>{jobs.slice((page - 1) * pageSize, page * pageSize).map((job) => <TableRow key={job.id} id={`job-${job.id}`} aria-busy={working === job.id}>
+            <TableCell className="min-w-56 [overflow-wrap:anywhere]"><Link href={`/applications?job=${job.id}`} className="font-medium hover:underline">{job.title}</Link><div className="text-muted-foreground">{[job.department, job.location, employment[job.employmentType], job.remote && !/remote/i.test(job.location) && "Remote"].filter(Boolean).join(" · ")}</div></TableCell>
+            <TableCell>{job.hiringManagerName ? <span className="flex min-w-32 items-center gap-2"><InitialsAvatar id={job.hiringManagerId} name={job.hiringManagerName} size="small" />{job.hiringManagerName}</span> : <span className="text-muted-foreground">Nobody yet</span>}</TableCell>
+            <TableCell><Badge variant="secondary" data-status-badge={states[job.state][1]}>{states[job.state][0]}</Badge></TableCell>
+            <TableCell className="text-right tabular-nums">{job.applicationCount}</TableCell>
+            <TableCell data-compact-actions="" className="text-right"><RowMenu name={job.title} actions={[
+              { label: "View applications", run: () => router.push(`/applications?job=${job.id}`) },
+              canManage && { label: "Edit", run: () => edit(job) },
+              job.state === "published" && { label: "Open public page", run: () => { window.open(`/careers/${job.id}`, "_blank", "noopener"); } },
+              job.state === "published" && { label: "Copy public link", run: () => void copy(job) },
+              canManage && job.state === "draft" && { label: "Publish", run: () => void change(job, "publish") },
+              canManage && job.state === "closed" && { label: "Reopen", run: () => void change(job, "reopen") },
+              canManage && job.state !== "closed" && { label: "Close", destructive: true, run: () => void change(job, "close") },
+            ]} /></TableCell>
+          </TableRow>)}</TableBody>
+        </Table>}
+        {!jobs.length && (filtered ? <EmptyList icon={BriefcaseBusiness} title="No matching jobs" text="Try another search or clear your filters." clear={address.clear} />
+          : <EmptyList icon={BriefcaseBusiness} title="No jobs yet" text={canManage ? "Create a draft, check it and publish it. Then people can apply." : "You see a job here as soon as someone assigns it to you."} />)}
+      </div>
+      <Pager page={page} pageSize={pageSize} total={jobs.length} noun="jobs" onPage={(next) => address.change({ page: String(next) })} />
+    </div>
+    {canManage && <JobDrawer key={editing.key} job={editing.job} open={editing.open} people={people} ask={ask} close={() => setEditing((now) => ({ ...now, open: false }))} />}
+    {question}
+  </>;
 }

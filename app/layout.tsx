@@ -11,7 +11,7 @@ import "./actions-and-data.css";
 import "./standard.css";
 import type { ReactNode } from "react";
 export const metadata = {
-  title: { default: "Neander Recruiting", template: "%s | Neander Recruiting" },
+  title: { default: "Neander Recruiting", template: "%s · Neander Recruiting" },
   icons: {
     icon: [
       { url: "/recruiting.svg", type: "image/svg+xml", sizes: "any" },

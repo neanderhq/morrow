@@ -153,11 +153,11 @@ function isPdf(bytes: Buffer) {
 }
 
 export function validateResumeBytes(bytes: Buffer): ResumeValidation {
-  if (bytes.length === 0) return { ok: false, error: "Choose a resume file; the selected file is empty." };
-  if (bytes.length > MAX_RESUME_BYTES) return { ok: false, error: "Resume must be 5 MB or smaller." };
+  if (bytes.length === 0) return { ok: false, error: "This file is empty. Choose your résumé again." };
+  if (bytes.length > MAX_RESUME_BYTES) return { ok: false, error: "Your résumé must be 5 MB or smaller." };
   if (isPdf(bytes)) return { ok: true, type: "pdf" };
   if (isDocx(bytes)) return { ok: true, type: "docx" };
-  return { ok: false, error: "We could not open this file. Save your resume as a PDF or Word (DOCX) file and choose it again." };
+  return { ok: false, error: "We could not open this file. Save your résumé as a PDF or Word (DOCX) file and choose it again." };
 }
 
 export function resumeContentType(type: string | null) {
