@@ -1,5 +1,6 @@
 "use client";
 
+import { RecordLoad } from "@/components/page-loads";
 import { CalendarPlus, LoaderCircle } from "lucide-react";
 import { useMemo, useState, type FormEvent } from "react";
 import { useAsk } from "@/components/ask";
@@ -108,9 +109,9 @@ export function ApplicationInterviews({ id, name }: { id: string; name: string }
     </div>
     {data?.canManage && data.closed && <p className="text-sm text-muted-foreground">This job is closed. Reopen it to book or move interviews.</p>}
     {data?.canManage && !data.closed && !data.options.length && <p className="text-sm text-muted-foreground">This job has no interviewers yet. Choose them under Jobs, Edit.</p>}
-    {error && !editing.open && <p role="alert" className="text-sm text-destructive">{error}</p>}
+    {data && error && !editing.open && <p role="alert" className="text-sm text-destructive">{error}</p>}
     {copyProblem && <div className="grid gap-2"><p role="alert" className="text-sm text-destructive">Copying was blocked. Select this text and copy it.</p><pre className="whitespace-pre-wrap rounded-lg bg-muted p-4 font-sans text-sm [overflow-wrap:anywhere]">{copyProblem}</pre></div>}
-    {!data && !error && <p role="status" className="text-sm text-muted-foreground">Loading interviews…</p>}
+    {!data && <RecordLoad label="Loading interviews…" error={error} busy={busy} again={() => void request()} />}
     {data && !data.bookings.length && <p className="text-sm text-muted-foreground">No interviews yet.</p>}
     {!!data?.bookings.length && <ul data-panel="" className="divide-y text-sm">{data.bookings.map((booking) => {
       const cancelled = booking.status === "cancelled", past = Date.parse(booking.endsAt ?? booking.startsAt) < Date.now();

@@ -1,5 +1,6 @@
 "use client";
 
+import { usePageLoads } from "@/components/page-loads";
 import { CircleUserRound, History, KeyRound, LoaderCircle, Mail, Monitor, Moon, Settings2, Sun, SunMoon, Users, type LucideIcon } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
@@ -23,7 +24,7 @@ const groups = [
 export const settingsSections = Object.fromEntries(groups.flatMap((group) => group.sections.map(([key, label]) => [key, label]))) as Record<string, string>;
 
 export function SettingsNav({ admin }: { admin: boolean }) {
-  const path = usePathname(), row = useRef<HTMLDivElement>(null);
+  const here = usePathname(), { to } = usePageLoads(), path = to?.startsWith("/settings/") ? to : here, row = useRef<HTMLDivElement>(null);
   // Up to 1100 px the sections are one sideways row above the page. Beside it they would take the room a table needs.
   useOpenInView(row, "[aria-current=page]", path);
   return <nav aria-label="Settings" data-stick="" data-settings-nav="" className="max-w-full min-w-0 shrink-0 min-[1101px]:w-[206px]"><div ref={row} data-side-scroll="" className="flex gap-1 min-[1101px]:flex-col">

@@ -175,6 +175,8 @@ body { -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; 
 :where([data-ui="brand-mark"], [data-brand-mark]) { border-radius: 50%; }
 .dark :is([data-ui="brand-mark"], [data-brand-mark]) { outline: 1px solid rgb(255 255 255 / 20%); outline-offset: -1px; }
 .dark [data-app-content] thead th { background: #1e1e1e; }
+[data-heart] { --heart-color: #166534; }
+.dark [data-heart] { --heart-color: #d4d4d4; }
 /* A document people sign or print is paper: white in both modes. */
 .dark [data-paper] { color-scheme: light; background: #fff; color: #171717; }
 

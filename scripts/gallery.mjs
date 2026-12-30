@@ -128,8 +128,8 @@ async function collect(origin, password, mailbox, signal) {
       return faces.every(weight => weight.length > 0 && weight.every(face => face.status === 'loaded'));
     });
     assert.ok(fontsReady, name + ' must use bundled Inter fonts');
-    await page.waitForFunction(() => !Array.from(document.querySelectorAll('main p')).some(
-      element => /^Loading .+…$/.test(element.textContent.trim()) && element.getClientRects().length,
+    await page.waitForFunction(() => !Array.from(document.querySelectorAll('main [role=status]')).some(
+      element => element.querySelector('[data-heart]') && element.getClientRects().length,
     ));
     const body = page.locator('body');
     assert.equal(await body.getByRole('main').getByRole('alert').filter({ hasText: /\S/ }).count(), 0, name + ' contains an error');

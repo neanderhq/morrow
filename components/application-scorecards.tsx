@@ -1,5 +1,6 @@
 "use client";
 
+import { RecordLoad } from "@/components/page-loads";
 import { LoaderCircle } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
 import { useAsk } from "@/components/ask";
@@ -81,8 +82,8 @@ export function ApplicationScorecards({ id }: { id: string }) {
     if (selected.length && await request({ action: "assign", interviewerIds: selected })) { setSelected([]); toast("They can fill in their scorecards now"); }
   }
   return <div className="grid min-w-0 gap-6" id="interview-feedback">
-    {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-    {!data && !error && <p role="status" className="text-sm text-muted-foreground">Loading scorecards…</p>}
+    {data && error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+    {!data && <RecordLoad label="Loading scorecards…" error={error} busy={busy} again={() => void request()} />}
     {data?.closed && <p className="text-sm text-muted-foreground">This job is closed. Reopen it to change scorecards.</p>}
     {data?.round && data.yourCard && <section className="grid gap-3"><h2 className="text-base font-semibold">Your scorecard</h2><YourScorecard key={data.round.id} card={data.yourCard} round={data.round} busy={busy} closed={data.closed} request={request} ask={ask} /></section>}
     {data?.canReview && data.round && <section className="grid gap-3"><div><h2 className="text-base font-semibold">What interviewers say</h2><p className="text-sm text-muted-foreground">{data.cards.filter((card) => card.submittedAt).length} of {data.cards.length} submitted</p></div>

@@ -37,6 +37,8 @@
   [data-content-enter] { animation: ui-fade-in var(--motion-page) var(--motion-out) backwards; }
   /* A wait shorter than this never shows a loader. */
   :is([data-app-loader], [data-page-loader]) { animation: ui-fade-in 160ms ease-out 140ms backwards; }
+  /* The page waited already. */
+  [data-shown]:is([data-app-loader], [data-page-loader]) { animation-delay: 0s; }
 
   [data-slide-ready] > [data-slide-mark] { transition: transform var(--motion-page) var(--motion-out), width var(--motion-page) var(--motion-out), height var(--motion-page) var(--motion-out); }
 

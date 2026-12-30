@@ -1,8 +1,8 @@
 "use client";
 
+import { usePageLoads } from "@/components/page-loads";
 import { ClipboardList } from "lucide-react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { EmptyList } from "@/components/empty-list";
 import { ListSearch, Pager, PersonCell, RowMenu, useListAddress } from "@/components/list-parts";
 import { LocalTime } from "@/components/local-time";
@@ -16,7 +16,7 @@ import { stageLabels } from "../server/stages";
 type Application = { id: string; candidateId: string; stage: string; createdAt: Date; jobTitle: string; applicantName: string; applicantEmail: string | null };
 
 export function ApplicationsList({ applications, jobs, total, page, pageSize }: { applications: Application[]; jobs: { id: string; title: string }[]; total: number; page: number; pageSize: number }) {
-  const address = useListAddress(), router = useRouter();
+  const address = useListAddress(), { open } = usePageLoads();
   const filtered = Boolean(address.get("search") || address.get("job") || address.get("stage"));
   return <div className="grid min-w-0 gap-4" aria-busy={address.pending}>
     <div data-list-tools="">
@@ -33,8 +33,8 @@ export function ApplicationsList({ applications, jobs, total, page, pageSize }: 
           <TableCell><StageBadge stage={item.stage} /></TableCell>
           <TableCell className="whitespace-nowrap"><LocalTime value={item.createdAt} day /></TableCell>
           <TableCell data-compact-actions="" className="text-right"><RowMenu name={item.applicantName} actions={[
-            { label: "Open application", run: () => router.push(`/applications/${item.id}`) },
-            { label: "All applications of this person", run: () => router.push(`/candidates/${item.candidateId}`) },
+            { label: "Open application", run: () => open(`/applications/${item.id}`) },
+            { label: "All applications of this person", run: () => open(`/candidates/${item.candidateId}`) },
             { label: "Download résumé", run: () => location.assign(`/api/applications/${item.id}/resume`) },
           ]} /></TableCell>
         </TableRow>)}</TableBody>

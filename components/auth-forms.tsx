@@ -1,8 +1,8 @@
 "use client";
 
+import { usePageLoads } from "@/components/page-loads";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { AlertCircle, CheckCircle2, LoaderCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -26,7 +26,7 @@ function Field({ id, label, type = "text", autoComplete, required = true, defaul
 }
 
 export function SetupForm({ email }: { email: string }) {
-  const router = useRouter();
+  const { open } = usePageLoads();
   const [code, setCode] = useState("");
   const [message, setMessage] = useState<MessageState>(null);
   const [busy, setBusy] = useState(false);
@@ -54,8 +54,7 @@ export function SetupForm({ email }: { email: string }) {
         return;
       }
       if (code) {
-        router.push(result.signedIn ? "/dashboard" : "/login?setup=complete");
-        router.refresh();
+        open(result.signedIn ? "/dashboard" : "/login?setup=complete", { fresh: true });
       } else {
         setMessage({ type: "success", text: "If this is the address the app was published with, a link is on its way." });
       }
@@ -84,7 +83,7 @@ export function SetupForm({ email }: { email: string }) {
 }
 
 export function LoginForm() {
-  const router = useRouter();
+  const { open } = usePageLoads();
   const [message, setMessage] = useState<MessageState>(null);
   const [busy, setBusy] = useState(false);
   const [setupComplete, setSetupComplete] = useState(false);
@@ -110,8 +109,7 @@ export function LoginForm() {
       const response = await fetch("/api/auth/sign-in/email", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(values) });
       const result = await response.json().catch(() => ({}));
       if (response.ok) {
-        router.push("/dashboard");
-        router.refresh();
+        open("/dashboard", { fresh: true });
         return;
       }
       setMessage({ type: "error", text: result.message ?? "Incorrect email or password." });
@@ -160,7 +158,7 @@ export function ForgotPasswordForm() {
 }
 
 export function InviteAcceptForm({ token, email }: { token: string; email: string }) {
-  const router = useRouter();
+  const { open } = usePageLoads();
   const [message, setMessage] = useState<MessageState>(null);
   const [busy, setBusy] = useState(false);
 
@@ -173,8 +171,7 @@ export function InviteAcceptForm({ token, email }: { token: string; email: strin
       const response = await fetch("/api/invitations/accept", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ token, name: form.get("name"), password: form.get("password") }) });
       const result = await response.json().catch(() => ({}));
       if (response.ok) {
-        router.push("/dashboard");
-        router.refresh();
+        open("/dashboard", { fresh: true });
         return;
       }
       setMessage({ type: "error", text: result.error ?? "This invitation could not be accepted." });
@@ -194,7 +191,7 @@ export function InviteAcceptForm({ token, email }: { token: string; email: strin
 }
 
 export function ResetPasswordForm({ token }: { token?: string }) {
-  const router = useRouter();
+  const { open } = usePageLoads();
   const [message, setMessage] = useState<MessageState>(null);
   const [saved, setSaved] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -212,8 +209,7 @@ export function ResetPasswordForm({ token }: { token?: string }) {
       const result = await response.json().catch(() => ({}));
       if (!response.ok) setMessage({ type: "error", text: result.message ?? "This link was used already or is too old. Request a new one." });
       else if (result.signedIn) {
-        router.push("/dashboard");
-        router.refresh();
+        open("/dashboard", { fresh: true });
         return;
       } else setSaved(true);
     } catch {

@@ -1,5 +1,6 @@
 "use client";
 
+import { usePageLoads } from "@/components/page-loads";
 import { BriefcaseBusiness, LoaderCircle, Plus } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -91,7 +92,7 @@ function JobDrawer({ job, open, people, close, created, ask }: { job: Job | null
 }
 
 export function JobManager({ jobs, people, canManage }: { jobs: Job[]; people: { hiringManagers: Person[]; interviewers: Person[] }; canManage: boolean }) {
-  const router = useRouter(), address = useListAddress();
+  const router = useRouter(), address = useListAddress(), { open: openPage } = usePageLoads();
   const [editing, setEditing] = useState<{ key: number; job: Job | null; open: boolean }>({ key: 0, job: null, open: false });
   const [error, setError] = useState(""), [working, setWorking] = useState("");
   const [ask, question] = useAsk();
@@ -136,7 +137,7 @@ export function JobManager({ jobs, people, canManage }: { jobs: Job[]; people: {
             <TableCell><Badge variant="secondary" data-status-badge={states[job.state][1]}>{states[job.state][0]}</Badge></TableCell>
             <TableCell className="text-right tabular-nums">{job.applicationCount}</TableCell>
             <TableCell data-compact-actions="" className="text-right"><RowMenu name={job.title} actions={[
-              { label: "View applications", run: () => router.push(`/applications?job=${job.id}`) },
+              { label: "View applications", run: () => openPage(`/applications?job=${job.id}`) },
               canManage && { label: "Edit", run: () => edit(job) },
               job.state === "published" && { label: "Open public page", run: () => { window.open(`/careers/${job.id}`, "_blank", "noopener"); } },
               job.state === "published" && { label: "Copy public link", run: () => void copy(job) },
