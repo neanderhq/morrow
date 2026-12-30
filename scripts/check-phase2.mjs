@@ -86,7 +86,10 @@ async function changeStatus(cookie, jobId, action) {
 }
 
 async function apply(jobId, email, fileBytes) {
-  return submitFixtureApplication(origin, jobId, applicationForm(email, fileBytes), mailbox);
+  const result = await submitFixtureApplication(origin, jobId, applicationForm(email, fileBytes));
+  // The public answer never names the application, so staff data has to.
+  if (result.response.status === 201) result.json.applicationId = (await database.query('SELECT id FROM application WHERE job_id = $1 AND applicant_email = $2', [jobId, email.toLowerCase()])).rows[0]?.id;
+  return result;
 }
 
 try {
@@ -154,7 +157,7 @@ try {
 
   const invalid = await apply(firstJob, candidateEmails[0], Buffer.from('not a real PDF'));
   assert.equal(invalid.response.status, 400);
-  assert.match(invalid.json.error, /valid PDF or DOCX/i);
+  assert.match(invalid.json.error, /could not open this file/i);
   const empty = await apply(firstJob, candidateEmails[0], Buffer.alloc(0));
   assert.equal(empty.response.status, 400);
   assert.match(empty.json.error, /empty/i);
@@ -166,8 +169,8 @@ try {
   assert.equal(firstApplication.response.status, 201, JSON.stringify(firstApplication.json));
   applicationIds.push(firstApplication.json.applicationId);
   const duplicate = await apply(firstJob, candidateEmails[0].toUpperCase());
-  assert.equal(duplicate.response.status, 409);
-  assert.match(duplicate.json.error, /already applied/i);
+  assert.equal(duplicate.response.status, 201, 'A second try gets the same answer as the first');
+  assert.equal(duplicate.json.applicationId, firstApplication.json.applicationId, 'The first application stays');
   const sameCandidateOtherJob = await apply(secondJob, candidateEmails[0]);
   assert.equal(sameCandidateOtherJob.response.status, 201, JSON.stringify(sameCandidateOtherJob.json));
   applicationIds.push(sameCandidateOtherJob.json.applicationId);
@@ -209,7 +212,7 @@ try {
 
   const audit = await call('/api/audit', { cookie: admin.cookie });
   assert.equal(audit.response.status, 200);
-  const actions = audit.json.events.filter((event) => jobIds.some(id => event.recordHref === `/jobs#job-${id}`)).map((event) => event.action);
+  const actions = audit.json.events.filter((event) => jobTitles.some(title => event.recordHref === `/jobs?search=${encodeURIComponent(title)}`)).map((event) => event.action);
   for (const action of ['job.created', 'job.edited', 'job.published', 'job.closed', 'job.reopened']) assert.ok(actions.includes(action), `Audit should include ${action}`);
   assert.ok(audit.json.events.some((event) => event.action === 'application.received' && applicationIds.some(id => event.recordHref === `/applications/${id}`)));
   assert.equal((await call('/api/audit', { cookie: recruiter.cookie })).response.status, 403);

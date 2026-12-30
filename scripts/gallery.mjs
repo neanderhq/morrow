@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { chromium } from 'playwright';
-import { json, signIn } from './check-next-recruiting.mjs';
+import { json, openTab, pick, pickDay, rowAction, signIn, told } from './check-next-recruiting.mjs';
 import { openRejectionPreview } from './check-rejection-delivery.mjs';
 import { withGalleryRuntime } from './fixtures/gallery-runtime.mjs';
 
@@ -41,11 +41,12 @@ async function visit(page, origin, path, heading) {
 
 async function applicationPage(page, origin, path, candidate, isAdmin) {
   await visit(page, origin, path, candidate);
-  await page.getByText('Sample review note: discuss this fictional candidate at the next hiring sync.', { exact: true }).waitFor();
-  await page.getByText('No interviews recorded for this application.', { exact: true }).waitFor();
+  // Every tab is on the page from the start; the closed ones are only hidden.
+  await page.getByText('Sample review note: discuss this fictional candidate at the next hiring sync.', { exact: true }).waitFor({ state: 'attached' });
+  await page.locator('#manual-interviews').getByText('No interviews yet.', { exact: true }).waitFor({ state: 'attached' });
   if (isAdmin) {
-    await page.getByRole('button', { name: 'Save job rubric' }).waitFor();
-    await page.getByRole('button', { name: 'Prepare rejection email' }).waitFor();
+    await page.locator('#job-scorecard-criteria').waitFor({ state: 'attached' });
+    await page.locator('#rejection-email button').first().waitFor({ state: 'attached' });
   }
 }
 
@@ -56,54 +57,55 @@ async function scorecard(page, origin, admin) {
   await json(await post({ action: 'assign', interviewerIds: [interviewer] }));
 
   await applicationPage(page, origin, seniorApplication, 'Alex Rivera', false);
+  await openTab(page, 'Scorecards');
   const section = page.locator('#interview-feedback');
-  await section.getByLabel(criteria[0], { exact: true }).selectOption('4');
-  await section.getByLabel(criteria[1], { exact: true }).selectOption('4');
+  await pick(page, section.getByLabel(criteria[0], { exact: true }), /^4/);
+  await pick(page, section.getByLabel(criteria[1], { exact: true }), /^4/);
   const evidence = 'Explained how a small experiment could answer the design question. Follow up on sharing the findings with the team.';
-  const writtenEvidence = section.getByLabel('Written evidence', { exact: true });
+  const writtenEvidence = section.getByLabel('What you saw and heard', { exact: true });
   await writtenEvidence.fill(evidence);
-  await section.getByLabel('Recommendation', { exact: true }).selectOption('debrief');
+  await pick(page, section.getByLabel('Recommendation', { exact: true }), 'Discuss at debrief');
   await section.getByRole('button', { name: 'Save draft' }).press('Enter');
-  await section.getByText('Scorecard draft saved.', { exact: true }).waitFor();
+  await told(page, 'Draft saved. Only you see it.');
   await page.reload();
   await writtenEvidence.waitFor();
   assert.equal(await writtenEvidence.inputValue(), evidence);
-  assert.equal(await section.getByLabel(criteria[0], { exact: true }).inputValue(), '4');
-  assert.equal(await section.getByLabel(criteria[1], { exact: true }).inputValue(), '4');
-  assert.equal(await section.getByLabel('Recommendation', { exact: true }).inputValue(), 'debrief');
-  return section.getByRole('heading', { name: 'Interview feedback', exact: true });
+  for (const [field, choice] of [[criteria[0], '4 · Above'], [criteria[1], '4 · Above'], ['Recommendation', 'Discuss at debrief']])
+    assert.equal((await section.getByLabel(field, { exact: true }).textContent()).trim(), choice);
+  return section.getByRole('heading', { name: 'Your scorecard', exact: true });
 }
 
 async function manualInterview(page, origin) {
   await applicationPage(page, origin, seniorApplication, 'Alex Rivera', true);
+  await openTab(page, 'Interviews');
   const section = page.locator('#manual-interviews');
-  await section.getByRole('button', { name: 'Schedule interview' }).press('Enter');
-  const form = section.getByRole('form', { name: 'New interview' });
-  await form.getByLabel('Interviewer', { exact: true }).selectOption(interviewer);
-  await form.getByLabel('Time zone').fill('Asia/Kolkata');
-  await form.getByLabel('Start time').fill('2030-02-12T15:30');
-  await form.getByLabel('End time').fill('2030-02-12T16:15');
-  await form.getByLabel('Location or meeting link').fill('Demo meeting room');
-  await form.getByRole('button', { name: 'Save interview' }).press('Enter');
-  await section.getByText('Interview scheduled.', { exact: true }).waitFor();
-  const booking = section.getByRole('region', { name: 'Interview with Casey Brooks' });
-  await booking.getByText('Scheduled', { exact: true }).waitFor();
-  // Saving closes the first editor and returns focus on the next animation frame.
-  await form.waitFor({ state: 'detached' });
-  await section.locator('button:focus').waitFor();
-  await booking.getByRole('button', { name: 'Reschedule' }).click();
-  const editor = section.getByRole('form', { name: 'Reschedule interview' });
-  assert.equal(await editor.getByLabel('Location or meeting link').inputValue(), 'Demo meeting room');
+  await section.getByRole('button', { name: 'Book interview' }).press('Enter');
+  const form = page.getByRole('dialog', { name: 'Book interview' });
+  await pick(page, form.locator('#booking-interviewer'), 'Casey Brooks');
+  await pickDay(page, form.locator('#booking-day'), '2027-01-12');
+  await pick(page, form.locator('#booking-start'), /15:30/, '15:30');
+  await pick(page, form.locator('#booking-length'), '45 minutes');
+  await pick(page, form.locator('#booking-zone'), /Kolkata/, 'Kolkata');
+  await form.getByLabel('Place or meeting link').fill('Demo meeting room');
+  await form.getByRole('button', { name: 'Book interview' }).press('Enter');
+  await told(page, 'Interview booked.');
+  await form.waitFor({ state: 'hidden' });
+  await section.getByText('Booked', { exact: true }).waitFor();
+  await page.locator('[data-toast]').waitFor({ state: 'detached' });
+  await rowAction(page, 'the interview with Casey Brooks', 'Move');
+  const editor = page.getByRole('dialog', { name: 'Move interview' });
+  assert.equal(await editor.getByLabel('Place or meeting link').inputValue(), 'Demo meeting room');
   await editor.getByRole('button', { name: 'Save new time' }).waitFor();
-  // Let the editor's focus effect finish before positioning the section.
-  await editor.locator(':focus').waitFor();
-  await editor.locator(':focus').blur();
+  // The drawer takes the focus when it opens. The picture shows it at rest.
+  await editor.locator(':focus').or(page.locator('[role=dialog]:focus')).first().waitFor();
+  await page.evaluate(() => document.activeElement.blur());
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-  return section.getByRole('heading', { name: 'Interviews', exact: true });
+  return editor.getByRole('heading', { name: 'Move interview', exact: true });
 }
 
 async function rejectionPreview(page, origin) {
   await applicationPage(page, origin, designerApplication, 'Jamie Chen', true);
+  await openTab(page, 'Rejection email');
   const section = page.locator('#rejection-email');
   const form = await openRejectionPreview(section);
   await form.getByText('jamie@candidate.test').waitFor();
@@ -111,11 +113,12 @@ async function rejectionPreview(page, origin) {
   const message = form.getByLabel('Message', { exact: true });
   assert.match(await message.inputValue(), /Product Designer/);
   await message.focus();
-  return section.getByRole('heading', { name: 'Rejection email', exact: true });
+  return form.getByRole('heading', { name: 'Write rejection email', exact: true });
 }
 
 async function collect(origin, password, mailbox, signal) {
-  const browser = await chromium.launch({ args: ['--lang=en-US'], handleSIGINT: false, handleSIGTERM: false });
+  // Repainting only a part of the page can leave an edge one shade off, depending on timing.
+  const browser = await chromium.launch({ args: ['--lang=en-US', '--disable-partial-raster'], handleSIGINT: false, handleSIGTERM: false });
   const images = new Map();
   async function shot(name, page, anchor) {
     signal.throwIfAborted();
@@ -137,10 +140,15 @@ async function collect(origin, password, mailbox, signal) {
     const emails = visibleText.match(/[\w.+-]+@[\w.-]+\.[a-z]{2,}/gi) ?? [];
     assert.ok(emails.every(email => /@(?:morrow|candidate)\.test$/i.test(email)), name + ' contains a non-fixture email');
     if (anchor) {
-      await anchor.evaluate(element => window.scrollBy({ top: element.getBoundingClientRect().top - 150, behavior: 'instant' }));
+      await anchor.evaluate(element => { if (!element.closest('[role=dialog]')) window.scrollBy({ top: element.getBoundingClientRect().top - 150, behavior: 'instant' }); });
       const bounds = await anchor.boundingBox();
       assert.ok(bounds && bounds.y >= 0 && bounds.y < viewport.height, name + ' heading must be in view');
     }
+    // Let every movement finish and the page be drawn once more, so an edge never keeps a half-way shade.
+    await page.evaluate(async () => {
+      await Promise.allSettled(document.getAnimations().filter(one => one.effect?.getComputedTiming().endTime !== Infinity).map(one => one.finished));
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    });
     const png = await page.screenshot({ animations: 'disabled', caret: 'hide', scale: 'css' });
     assert.equal(png.readUInt32BE(16), viewport.width, name + ' width');
     assert.equal(png.readUInt32BE(20), viewport.height, name + ' height');
@@ -152,13 +160,12 @@ async function collect(origin, password, mailbox, signal) {
     const adminPage = await galleryPage(admin, origin);
     // Capture the read-only views before the feature journeys change fixture data.
     await visit(adminPage, origin, '/', 'Good to see you, Avery');
-    await adminPage.getByText('Workspace jobs', { exact: true }).waitFor();
+    await adminPage.getByRole('heading', { name: 'New applications', exact: true }).waitFor();
     await shot('cover', adminPage);
     await visit(adminPage, origin, '/jobs', 'Jobs');
     for (const title of ['Customer Success Lead', 'Product Designer', 'Senior Product Engineer']) {
-      await adminPage.getByRole('heading', { name: title, exact: true }).waitFor();
+      await adminPage.getByRole('link', { name: title, exact: true }).waitFor();
     }
-    await adminPage.getByText(/application received.*morgan@candidate\.test/).waitFor();
     await shot('jobs', adminPage);
     await applicationPage(adminPage, origin, seniorApplication, 'Alex Rivera', true);
     await shot('application', adminPage);

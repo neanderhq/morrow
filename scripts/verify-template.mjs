@@ -11,7 +11,7 @@ import { chromium } from 'playwright';
 import pg from 'pg';
 import { makePdf, makeDocx } from './fixtures/resume.mjs';
 import { checkBrowserJourneys } from './check-browser-journeys.mjs';
-import { checkNextRecruiting, signIn } from './check-next-recruiting.mjs';
+import { checkNextRecruiting, json, openTab, signIn } from './check-next-recruiting.mjs';
 import { checkRejectionDelivery } from './check-rejection-delivery.mjs';
 import { fixturePort, fixtureSettings, openEmailFixture } from './fixtures/email.mjs';
 
@@ -63,7 +63,6 @@ async function main() {
     await exec('docker', ['run', '--detach', '--name', containerName, ...mounts, ...network, image], { timeout: 60000 });
     names.push(containerName); await ready(url);
   }
-  async function json(response, status = 200) { assert.equal(response.status(), status, await response.text()); return response.json(); }
   try {
     emulator = await startAuthEmulator();
     await db.connect(); connected = true;
@@ -112,7 +111,9 @@ async function main() {
         [randomUUID(), 'reset-password:' + token, legacyAccount, new Date(Date.now() + (index === 0 ? -60_000 : 60_000)).toISOString()]);
     }
     const resetPayload = { newPassword: 'FictionalManagedReset-2177!!' };
-    const attemptReset = (token) => context.request.post(origin.origin + '/api/auth/reset-password', {
+    // A new password signs that person in, so it happens in a browser of its own.
+    const resetClient = await browser.newContext();
+    const attemptReset = (token) => resetClient.request.post(origin.origin + '/api/auth/reset-password', {
       headers: { origin: origin.origin }, data: { ...resetPayload, token },
     });
     assert.equal((await attemptReset(legacyTokens[0])).status(), 400);
@@ -124,7 +125,7 @@ async function main() {
     const legacyResets = await Promise.all([attemptReset(legacyTokens[1]), attemptReset(legacyTokens[1])]);
     assert.deepEqual(legacyResets.map((response) => response.status()).sort(), [200, 400]);
     assert.equal((await emulator.auth.getUser(legacyAccount)).email, legacyEmail);
-    const loginAfterReset = async (secret) => context.request.post(origin.origin + '/api/auth/sign-in/email', {
+    const loginAfterReset = async (secret) => resetClient.request.post(origin.origin + '/api/auth/sign-in/email', {
       headers: { origin: origin.origin, 'x-forwarded-for': '2001:db8:' + randomUUID().slice(0, 4) + ':1777::1' },
       data: { email: legacyEmail, password: secret },
     });
@@ -134,7 +135,7 @@ async function main() {
       headers: { origin: origin.origin, 'x-forwarded-for': '2001:db8:' + randomUUID().slice(0, 4) + ':1788::1' },
       data: { email: legacyEmail, password: resetPayload.newPassword },
     }));
-    await resetContext.close();
+    await resetContext.close(); await resetClient.close();
     // Put the fixture password back for the remaining seeded role regressions.
     await emulator.auth.updateUser(legacyAccount, { password });
     console.log('PASS: Unexpired legacy reset token, expiry, one-time claim and native password update.');
@@ -146,6 +147,7 @@ async function main() {
     if (capture) await page.screenshot({ path: join(capture, 'screenshots/jobs.png') });
     await page.goto(`${origin.origin}/applications/${APPLICATION}`);
     await page.getByRole('heading', { name: 'Alex Rivera', exact: true }).waitFor();
+    await openTab(page, 'Notes');
     await page.getByText('Sample review note: discuss this fictional candidate at the next hiring sync.', { exact: true }).waitFor();
     if (capture) await page.screenshot({ path: join(capture, 'screenshots/application.png') });
     const anonymous = await browser.newContext(), publicPage = await anonymous.newPage();
@@ -169,7 +171,7 @@ async function main() {
       headers: { origin: origin.origin },
       data: { ...job, title: editedTitle, interviewerIds: ['morrow-demo-interviewer'] },
     }));
-    await checkApplicationVerification(browser, origin.origin, db, mailbox);
+    await checkUnprovedAddresses(browser, origin.origin, db);
     const uploadClient = await browser.newContext();
     const upload = (multipart) => uploadClient.request.post(`${origin.origin}/api/careers/${JOB}/applications`, {
       headers: { origin: origin.origin }, multipart,
@@ -180,19 +182,17 @@ async function main() {
       for (const [extension, bytes, mimeType] of [['pdf', makePdf(), 'application/pdf'], ['docx', makeDocx(), 'application/vnd.openxmlformats-officedocument.wordprocessingml.document']]) {
         const email = `smoke-${randomUUID()}@candidate.test`;
         const fields = { fullName: 'Fictional Upload Candidate', email, resume: { name: `sample.${extension}`, mimeType, buffer: bytes } };
-        assert.equal((await upload(fields)).status(), 202);
-        fields.verificationCode = await mailbox.code(email);
         const applied = await json(await upload(fields), 201);
-        uploaded.push(applied.applicationId);
-        assert.equal((await upload(fields)).status(), 409);
-        const saved = await context.request.get(`${origin.origin}/api/applications/${applied.applicationId}/resume`);
+        assert.deepEqual(await json(await upload(fields), 201), applied, 'Applying twice gets the same answer');
+        const { rows: [{ id }] } = await db.query('SELECT id FROM application WHERE applicant_email = $1', [email]);
+        uploaded.push(id);
+        const saved = await context.request.get(`${origin.origin}/api/applications/${id}/resume`);
         assert.equal(saved.status(), 200); assert.deepEqual(await saved.body(), bytes);
       }
-      // Four verified submissions above (two duplicates count). The fifth saves and the sixth is throttled.
+      // Four submissions above (two duplicates count). The fifth saves and the sixth is throttled.
       const fields = applicationFields(`fifth-${randomUUID()}@candidate.test`);
-      assert.equal((await upload(fields)).status(), 202);
-      fields.verificationCode = await mailbox.code(fields.email);
-      uploaded.push((await json(await upload(fields), 201)).applicationId);
+      assert.equal((await upload(fields)).status(), 201);
+      uploaded.push((await db.query('SELECT id FROM application WHERE applicant_email = $1', [fields.email])).rows[0].id);
       assert.equal((await upload(fields)).status(), 429);
     } finally {
       await uploadClient.close();
@@ -211,8 +211,8 @@ async function main() {
       });
       assert.equal(limited.status(), attempt < 3 ? 401 : 429);
     }
-    await checkTrustedClientSource(origin.origin, JOB, mailbox);
-    await checkBrowserJourneys(browser, context, origin.origin, JOB, mailbox);
+    await checkTrustedClientSource(origin.origin, JOB);
+    await checkBrowserJourneys(browser, context, origin.origin, JOB);
     await anonymous.close();
     const integrationEnv = { ...process.env, MORROW_PHASE_MAIL_CONTAINER: name, PHASE2_ADMIN_EMAIL: 'admin@morrow.test', PHASE2_ADMIN_PASSWORD: password, PHASE3_ADMIN_EMAIL: 'admin@morrow.test', PHASE3_ADMIN_PASSWORD: password };
     await run('pnpm', ['test:phase2', origin.origin], { env: integrationEnv });
@@ -290,65 +290,27 @@ function applicationFields(email) {
   return { fullName: 'Fictional Upload Candidate', email, resume: { name: 'sample.pdf', mimeType: 'application/pdf', buffer: makePdf() } };
 }
 
-async function checkApplicationVerification(browser, origin, db, mailbox) {
-  const unverified = await browser.newContext();
-  const anotherBrowser = await browser.newContext();
-  const owner = await browser.newContext();
-  const headers = { origin };
-  const path = (jobId) => `${origin}/api/careers/${jobId}/applications`;
-  const post = (client, multipart, jobId = JOB) => client.request.post(path(jobId), { headers, multipart });
-  const existing = 'alex@candidate.test';
-  const fresh = `independent-${randomUUID()}@candidate.test`;
-  const rows = async () => ({
-    candidates: (await db.query('SELECT id, name, email FROM candidate WHERE email = ANY($1) ORDER BY id', [[existing, fresh]])).rows,
-    applications: (await db.query('SELECT id, job_id, candidate_id, applicant_name, applicant_email FROM application WHERE applicant_email = ANY($1) ORDER BY id', [[existing, fresh]])).rows,
-  });
+/** An application with a known address is its own record, and the answer is always the same. */
+async function checkUnprovedAddresses(browser, origin, db) {
+  const stranger = await browser.newContext(), headers = { origin }, existing = 'alex@candidate.test';
+  const post = (email) => stranger.request.post(`${origin}/api/careers/${OTHER_JOB}/applications`, { headers, multipart: applicationFields(email) });
+  const people = async () => (await db.query('SELECT id, name, email FROM candidate WHERE email = $1 ORDER BY created_at, id', [existing])).rows;
   try {
-    for (const client of [unverified, anotherBrowser, owner]) {
-      assert.equal((await client.request.post(origin + '/api/application-client', { headers })).status(), 200);
-    }
-    const before = await rows();
-    assert.ok(before.applications.some(row => row.id === APPLICATION && row.applicant_email === existing));
-    const challenges = await Promise.all([existing, fresh].map(email => post(unverified, applicationFields(email))));
-    for (const challenge of challenges) assert.equal(challenge.status(), 202);
-    assert.deepEqual(await challenges[0].json(), await challenges[1].json());
-    assert.deepEqual(await rows(), before, 'A challenge creates no candidate or application and does not alter existing rows');
-
-    const fields = applicationFields(fresh);
-    // The first browser has sent two messages, one to each recipient.
-    for (let i = 0; i < 3; i++) {
-      assert.equal((await post(unverified, fields)).status(), 202);
-    }
-    assert.equal((await post(unverified, applicationFields(`limit-${randomUUID()}@candidate.test`))).status(), 429,
-      'The browser budget applies across recipients');
-    assert.equal((await post(anotherBrowser, fields)).status(), 202);
-    const deliveredCode = await mailbox.code(fresh);
-    assert.equal((await post(owner, fields, OTHER_JOB)).status(), 429,
-      'The recipient budget applies across browsers and openings');
-    const wrongRecipientCode = await mailbox.code(existing);
-    assert.equal((await post(owner, { ...fields, verificationCode: wrongRecipientCode }, OTHER_JOB)).status(), 400);
-    assert.deepEqual(await rows(), before, 'Mail requests and a different recipient’s proof leave recruiting rows unchanged');
-
-    const page = await owner.newPage();
-    await page.goto(`${origin}/careers/${OTHER_JOB}`);
-    await page.getByLabel('Full name', { exact: true }).fill(fields.fullName);
-    await page.getByLabel('Email address', { exact: true }).fill(fresh);
-    await page.getByLabel('Resume', { exact: true }).setInputFiles(fields.resume);
-    await page.getByRole('button', { name: 'Use an existing code' }).click();
-    await page.getByLabel('Email verification code').fill(deliveredCode);
-    const [applied] = await Promise.all([
-      page.waitForResponse(response => response.url() === path(OTHER_JOB) && response.request().method() === 'POST'),
-      page.getByRole('button', { name: 'Submit application' }).click(),
-    ]);
-    assert.equal(applied.status(), 201, 'The mailbox owner can use a delivered code while mail is throttled');
-    await page.getByRole('heading', { name: 'Application received' }).waitFor();
-    const after = await rows();
-    const candidate = after.candidates.find(row => row.email === fresh);
-    assert.ok(candidate);
-    const created = after.applications.filter(row => row.applicant_email === fresh);
-    assert.deepEqual(created.map(row => [row.job_id, row.candidate_id]), [[OTHER_JOB, candidate.id]]);
+    assert.equal((await stranger.request.post(origin + '/api/application-client', { headers })).status(), 200);
+    const before = await people();
+    const answers = [];
+    for (const email of [existing, existing, `new-${randomUUID()}@candidate.test`]) answers.push(await json(await post(email), 201));
+    assert.deepEqual(answers[0], answers[1]); assert.deepEqual(answers[0], answers[2], 'The answer never tells that an address is known');
+    const after = await people();
+    assert.deepEqual(after.slice(0, before.length), before, 'The known person is unchanged');
+    assert.ok(after.length - before.length <= 1);
+    const own = `kept-${randomUUID()}@candidate.test`, saved = async () => (await db.query('SELECT applicant_name FROM application WHERE applicant_email = $1 ORDER BY created_at', [own])).rows.map((row) => row.applicant_name);
+    await json(await post(own), 201);
+    const different = { ...applicationFields(own), fullName: 'Another Fictional Applicant' };
+    assert.deepEqual(await json(await stranger.request.post(`${origin}/api/careers/${OTHER_JOB}/applications`, { headers, multipart: different }), 201), answers[0]);
+    assert.deepEqual(await saved(), ['Fictional Upload Candidate', 'Another Fictional Applicant'], 'A different application with the same address is kept as well');
   } finally {
-    await Promise.all([unverified, anotherBrowser, owner].map(client => client.close()));
+    await stranger.close();
   }
 }
 

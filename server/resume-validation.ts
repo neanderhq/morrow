@@ -83,11 +83,10 @@ function readZipEntry(bytes: Buffer, entry: ZipEntry): Buffer | null {
 function isDocx(bytes: Buffer) {
   const entries = zipEntries(bytes);
   if (!entries) return false;
-  const required = ["[Content_Types].xml", "_rels/.rels", "word/document.xml"];
-  if (required.some((name) => !entries.has(name))) return false;
-  const typesEntry = entries.get("[Content_Types].xml")!;
-  const relsEntry = entries.get("_rels/.rels")!;
-  const documentEntry = entries.get("word/document.xml")!;
+  const typesEntry = entries.get("[Content_Types].xml");
+  const relsEntry = entries.get("_rels/.rels");
+  const documentEntry = entries.get("word/document.xml");
+  if (!typesEntry || !relsEntry || !documentEntry) return false;
   if (typesEntry.uncompressedSize > 256 * 1024 || relsEntry.uncompressedSize > 256 * 1024 || documentEntry.uncompressedSize > 10 * 1024 * 1024) return false;
   const types = readZipEntry(bytes, typesEntry)?.toString("utf8");
   const rels = readZipEntry(bytes, relsEntry)?.toString("utf8");
@@ -98,74 +97,67 @@ function isDocx(bytes: Buffer) {
     && /ContentType=["']application\/vnd\.openxmlformats-officedocument\.wordprocessingml\.document\.main\+xml["']/.test(types)
     && /<Relationships(?:\s|>)/.test(rels)
     && /relationships\/officeDocument/.test(rels)
-    && /Target=["']word\/document\.xml["']/.test(rels)
+    && /Target=["']\/?word\/document\.xml["']/.test(rels)
     && /<w:document(?:\s|>)/.test(document)
     && /<w:body(?:\s|>)/.test(document)
     && /<\/w:body>/.test(document)
     && /<\/w:document>/.test(document));
 }
 
-function hasClassicPdfXref(xref: string, source: string) {
-  const lines = xref.slice(4).split(/\r?\n/);
-  const entries = new Map<string, number>();
-  let cursor = 0;
-  let trailerSeen = false;
-  while (cursor < lines.length) {
-    const line = lines[cursor++]!.trim();
-    if (!line) continue;
-    if (line === "trailer") {
-      trailerSeen = true;
-      break;
-    }
-    const subsection = /^(\d+)\s+(\d+)$/.exec(line);
-    if (!subsection) return false;
-    const firstObject = Number(subsection[1]);
-    const entryCount = Number(subsection[2]);
-    if (!Number.isSafeInteger(firstObject) || !Number.isSafeInteger(entryCount) || entryCount > lines.length) return false;
-    for (let index = 0; index < entryCount; index += 1) {
-      const entry = /^(\d{10})\s+(\d{5})\s+([nf])\s*$/.exec(lines[cursor++]?.trim() ?? "");
-      if (!entry) return false;
-      if (entry[3] !== "n") continue;
-      const objectNumber = firstObject + index;
-      const generation = Number(entry[2]);
-      const objectOffset = Number(entry[1]);
-      if (!new RegExp(`^${objectNumber}\\s+${generation}\\s+obj\\b`).test(source.slice(objectOffset, objectOffset + 40))) return false;
-      entries.set(`${objectNumber}:${generation}`, objectOffset);
-    }
-  }
-  if (!trailerSeen) return false;
-  const root = /trailer\s*<<[\s\S]*?\/Root\s+(\d+)\s+(\d+)\s+R/.exec(xref);
-  if (!root) return false;
-  const rootOffset = entries.get(`${root[1]}:${root[2]}`);
-  if (rootOffset === undefined) return false;
-  const rootEnd = source.indexOf("endobj", rootOffset);
-  return rootEnd > rootOffset && /\/Type\s*\/Catalog\b/.test(source.slice(rootOffset, rootEnd));
+// PDF readers look for the end mark in the last 1,024 bytes, so programs may leave a few bytes behind it.
+const PDF_TAIL_BYTES = 1024;
+
+/** The last "number generation obj", because a file that was saved again repeats a changed object. */
+function pdfObject(source: string, number: string, generation: string) {
+  let start = -1;
+  for (const match of source.matchAll(new RegExp(`(?:^|\\s)${number}\\s+${generation}\\s+obj\\b`, "g"))) start = match.index;
+  const end = start < 0 ? -1 : source.indexOf("endobj", start);
+  return end < 0 ? "" : source.slice(start, end);
 }
 
+/** A compressed object table, used by newer programs. The catalog may then be packed inside another object. */
+function hasPdfTableStream(source: string) {
+  const lastEnd = source.lastIndexOf("endobj");
+  for (const { index } of source.matchAll(/\/Type\s*\/XRef\b/g)) {
+    // The dictionary is short. Looking only nearby keeps a file full of these marks quick to check.
+    const near = source.slice(Math.max(0, index - 4096), index + 4096);
+    const mark = Math.min(index, 4096);
+    const start = near.lastIndexOf(" obj", mark);
+    const stream = near.indexOf("stream", mark);
+    if (index > lastEnd || start < 0 || stream < 0) continue;
+    const dictionary = near.slice(start, stream);
+    if (/\/Root\s+\d+\s+\d+\s+R\b/.test(dictionary) && /\/W\s*\[/.test(dictionary)) return true;
+  }
+  return false;
+}
+
+/**
+ * Accepts what PDF readers open. The table of positions is not compared entry by entry: ordinary programs leave
+ * unused entries in it, and saving a file again adds a second table.
+ */
 function isPdf(bytes: Buffer) {
   if (!/^%PDF-(?:1\.[0-7]|2\.0)/.test(bytes.toString("ascii", 0, 9))) return false;
   const source = bytes.toString("latin1");
-  const eofOffset = source.lastIndexOf("%%EOF");
-  if (eofOffset < 0 || !/^\s*$/.test(source.slice(eofOffset + 5))) return false;
-  const startxrefOffset = source.lastIndexOf("startxref", eofOffset);
-  if (startxrefOffset < 0) return false;
-  const startxref = /^startxref\s+(\d+)\s*$/.exec(source.slice(startxrefOffset, eofOffset));
-  if (!startxref) return false;
-  const xrefOffset = Number(startxref[1]);
-  if (!Number.isSafeInteger(xrefOffset) || xrefOffset < 9 || xrefOffset >= startxrefOffset) return false;
-  const xref = source.slice(xrefOffset, startxrefOffset);
-  if (/^xref(?:\s|$)/.test(xref)) {
-    return hasClassicPdfXref(xref, source);
+  const end = source.lastIndexOf("%%EOF");
+  if (end < 0 || source.slice(end + 5).trimEnd().length > PDF_TAIL_BYTES) return false;
+  const table = /startxref\s+(\d+)\s*$/.exec(source.slice(Math.max(0, end - 64), end));
+  if (!table || Number(table[1]) < 9 || Number(table[1]) >= end) return false;
+  // Never store a file that asks the reader to run a script or start a program.
+  if (/\/S\s*\/(?:JavaScript|Launch)\b/.test(source)) return false;
+  const roots = new Set([...source.matchAll(/\/Root\s+(\d+)\s+(\d+)\s+R\b/g)].map((match) => `${match[1]} ${match[2]}`));
+  for (const root of [...roots].slice(-8)) {
+    const [number, generation] = root.split(" ");
+    if (/\/Type\s*\/Catalog\b/.test(pdfObject(source, number, generation))) return true;
   }
-  return /^\d+\s+\d+\s+obj\b(?=[\s\S]*?\/Type\s*\/XRef\b)(?=[\s\S]*?\/Root\s+\d+\s+\d+\s+R)(?=[\s\S]*?\/W\s*\[)(?=[\s\S]*?\bstream\r?\n)[\s\S]*?\bendobj\b/.test(xref);
+  return hasPdfTableStream(source);
 }
 
 export function validateResumeBytes(bytes: Buffer): ResumeValidation {
-  if (bytes.length === 0) return { ok: false, error: "Choose a resume file; the selected file is empty." };
-  if (bytes.length > MAX_RESUME_BYTES) return { ok: false, error: "Resume must be 5 MB or smaller." };
+  if (bytes.length === 0) return { ok: false, error: "This file is empty. Choose your résumé again." };
+  if (bytes.length > MAX_RESUME_BYTES) return { ok: false, error: "Your résumé must be 5 MB or smaller." };
   if (isPdf(bytes)) return { ok: true, type: "pdf" };
   if (isDocx(bytes)) return { ok: true, type: "docx" };
-  return { ok: false, error: "Resume must be a valid PDF or DOCX file." };
+  return { ok: false, error: "We could not open this file. Save your résumé as a PDF or Word (DOCX) file and choose it again." };
 }
 
 export function resumeContentType(type: string | null) {

@@ -10,10 +10,6 @@ export function normalizeApplicantEmail(value: string) {
   return value.trim().toLowerCase();
 }
 
-export function candidateProfileName(existingName: string | null, submittedName: string) {
-  return existingName ?? submittedName;
-}
-
 export function parseCandidateSearch(value: string | null) {
   const search = value?.trim() ?? "";
   return search.length <= 120 ? { ok: true as const, search } : { ok: false as const };

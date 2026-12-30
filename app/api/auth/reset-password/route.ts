@@ -1,11 +1,11 @@
 import { and, eq, gt, or, sql } from "drizzle-orm";
-import { replaceManagedPassword } from "../../../../server/auth";
+import { authenticateStaff, replaceManagedPassword, startSession } from "../../../../server/auth";
 import { getDb } from "../../../../server/db";
 import { sameOrigin } from "../../../../server/http";
 import { hashActionToken, resetTokenKind, validPassword } from "../../../../server/security";
 import { account, memberships, session, user, verification } from "../../../../server/schema";
 
-const invalid = () => Response.json({ message: "Reset link is invalid or expired. Ask your Admin for a new one." }, { status: 400 });
+const invalid = () => Response.json({ message: "This link was used already or is too old. Request a new one." }, { status: 400 });
 
 export async function POST(request: Request) {
   if (!sameOrigin(request)) return Response.json({ message: "Request origin was not accepted." }, { status: 403 });
@@ -25,7 +25,7 @@ export async function POST(request: Request) {
   if (!pending) return invalid();
   const managedIdentifier = "morrow:staff-reset:" + pending.staffId;
   if (kind === "managed" && pending.identifier !== managedIdentifier) return invalid();
-  return db.transaction(async (tx) => {
+  const result = await db.transaction(async (tx) => {
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${managedIdentifier}))`);
     const [claimed] = await tx.delete(verification).where(and(
       eq(verification.id, pending.id), eq(verification.identifier, pending.identifier),
@@ -39,13 +39,20 @@ export async function POST(request: Request) {
     try {
       await replaceManagedPassword(staff, password);
     } catch {
-      return Response.json({ message: "The password update could not be confirmed. Ask your Admin for a new reset link." }, { status: 503 });
+      return Response.json({ message: "The password update could not be confirmed. Request a new link." }, { status: 503 });
     }
     await tx.delete(verification).where(and(eq(verification.value, staff.id), or(
       eq(verification.identifier, managedIdentifier), sql`${verification.identifier} like 'reset-password:%'`,
     )));
     await tx.delete(session).where(eq(session.userId, staff.id));
     await tx.update(account).set({ password: null }).where(and(eq(account.userId, staff.id), eq(account.providerId, "credential")));
-    return Response.json({ success: true });
+    return staff;
   });
+  if (result instanceof Response) return result;
+  // The link proved who this is, so nobody types the new password twice.
+  try {
+    const token = await authenticateStaff(result, password);
+    if (token) return Response.json({ success: true, signedIn: true }, { headers: { "set-cookie": await startSession(result.id, token.auth_time), "cache-control": "no-store" } });
+  } catch { /* The password is saved. Signing in by hand still works. */ }
+  return Response.json({ success: true, signedIn: false });
 }

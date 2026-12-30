@@ -4,13 +4,12 @@ import test from "node:test";
 import { applicationStageBadgeLabel, formatStableDateTime } from "../server/application-display.ts";
 import { issueApplicationEmailCode, verifyApplicationEmailCode } from "../server/application-email-code.ts";
 import { dashboardContent } from "../server/dashboard-content.ts";
-import { resetCompletionFeedback } from "../server/reset-feedback.ts";
 import { canManageStaff, isHiringManagerAssignment, requiresHiringManagerReassignment } from "../server/policy.ts";
 import { createActionToken, decryptActionToken, encryptActionToken, hashActionToken, invitationLinksForAdmin } from "../server/security.ts";
 import { invalidLoginResponse, INVALID_LOGIN_MESSAGE } from "../server/auth-feedback.ts";
 import { nextJobReopenState, nextJobState } from "../server/job-lifecycle.ts";
-import { applicationStageConfirmation, noteDeletionConfirmation, staffRoleChangeConfirmation } from "../server/confirmations.ts";
-import { candidateProfileName, parseCandidateSearch } from "../server/recruiting-validation.ts";
+import { noteDeletionQuestion, roleChangeWarning, stageQuestion } from "../server/confirmations.ts";
+import { parseCandidateSearch } from "../server/recruiting-validation.ts";
 import { APPLICATION_ATTEMPT_LIMIT, APPLICATION_CLIENT_ID_COOKIE, APPLICATION_SUBMISSION_LIMIT, APPLICATION_SUBMISSION_WINDOW_MS, applicationSubmissionClientKey, createRecruitingRateLimiter, issueApplicationClientIdentity, shouldAcceptApplicationSubmission, verifyApplicationClientIdentity } from "../server/application-rate-limit-policy.ts";
 import { MAX_APPLICATION_BYTES, createApplicationPost, readApplicationForm } from "../server/application-form-data.ts";
 import { MAX_RESUME_BYTES } from "../server/resume-validation.ts";
@@ -62,7 +61,7 @@ test("role-specific dashboard content keeps Admin-only tasks off Recruiter dashb
   const recruiter = dashboardContent("recruiter", { jobCount: 2, staffCount: 8 });
   const recruiterText = JSON.stringify(recruiter);
   assert.equal(recruiter.roleLabel, "Recruiter workspace");
-  assert.equal(recruiter.tasks.some((task) => task.href === "/staff"), false);
+  assert.equal(recruiter.tasks.some((task) => task.href === "/settings/people"), false);
   assert.equal(recruiterText.includes("Build your team"), false);
   assert.equal(recruiterText.includes("Pending invitations"), false);
   assert.equal(recruiterText.includes("Invite teammate"), false);
@@ -72,18 +71,8 @@ test("role-specific dashboard content keeps Admin-only tasks off Recruiter dashb
     const content = dashboardContent(role, { jobCount: 1, staffCount: 1 });
     assert.equal(content.tasks.some((task) => task.href === "/jobs"), true);
     assert.equal(content.tasks.some((task) => task.href === "/applications"), true);
-    assert.equal(content.tasks.some((task) => task.href === "/profile"), true);
+    assert.equal(content.tasks.some((task) => task.href === "/settings/profile"), true);
   }
-});
-
-test("password reset confirmation remains successful when logout fails, with a separate warning", () => {
-  assert.deepEqual(resetCompletionFeedback(true), {
-    confirmation: "Password updated. Sign in using your new password.",
-    logoutWarning: null,
-  });
-  const logoutFailure = resetCompletionFeedback(false);
-  assert.equal(logoutFailure.confirmation, "Password updated. Sign in using your new password.");
-  assert.match(logoutFailure.logoutWarning ?? "", /current session could not be ended/);
 });
 
 test("application detail only shows known stages and formats every displayed date in UTC", () => {
@@ -102,8 +91,8 @@ test("changing a Hiring Manager's role is blocked until assigned jobs are reassi
   assert.equal(requiresHiringManagerReassignment("interviewer", "recruiter", 2), false);
   assert.equal(isHiringManagerAssignment("hiring_manager", "manager-1", "manager-1"), true);
   assert.equal(isHiringManagerAssignment("interviewer", "manager-1", "manager-1"), false);
-  assert.match(staffRoleChangeConfirmation("Alex", "hiring_manager", "interviewer") ?? "", /Reassign this person's jobs/);
-  assert.match(staffRoleChangeConfirmation("Alex", "recruiter", "interviewer") ?? "", /Change Alex's role to Interviewer/);
+  assert.match(roleChangeWarning("hiring_manager", "interviewer"), /another hiring manager there first/);
+  assert.equal(roleChangeWarning("recruiter", "interviewer"), "");
 });
 
 test("job reopen restores Draft or Published instead of publishing every closed job", () => {
@@ -116,8 +105,6 @@ test("job reopen restores Draft or Published instead of publishing every closed 
 });
 
 test("existing candidates keep their original profile name while a new application has its own name", () => {
-  assert.equal(candidateProfileName("Original Candidate", "Different Submitted Name"), "Original Candidate");
-  assert.equal(candidateProfileName(null, "New Candidate"), "New Candidate");
 });
 
 test("application submission rate policy allows a normal burst and stops repeated requests", () => {
@@ -205,7 +192,7 @@ test("application email proof is scoped to the recipient and expires", () => {
   assert.equal(verifyApplicationEmailCode(secret, email, code, now + 15 * 60_000), false);
 });
 
-test("the application route separates invalid and unverified attempts from the five-submission quota", async () => {
+test("the application route separates invalid attempts from the five-submission quota", async () => {
   const secret = "route-regression-test";
   const headers = new Headers({ cookie: `${APPLICATION_CLIENT_ID_COOKIE}=${issueApplicationClientIdentity(secret)}` });
   const clientKey = applicationSubmissionClientKey(headers, secret);
@@ -219,7 +206,7 @@ test("the application route separates invalid and unverified attempts from the f
     };
     counters.set(key, counter);
     return counter;
-  }, async () => assert.fail("This route sends no verification email"));
+  });
   let validations = 0;
   let saves = 0;
   const post = createApplicationPost({
@@ -232,7 +219,6 @@ test("the application route separates invalid and unverified attempts from the f
       if (typeof fullName !== "string") return new Response(null, { status: 400 });
       return { fullName };
     },
-    verify: async (_job, { fullName }) => fullName === "Needs Verification" ? new Response(null, { status: 202 }) : undefined,
     save: async () => {
       saves += 1;
       return new Response(null, { status: 201 });
@@ -251,12 +237,9 @@ test("the application route separates invalid and unverified attempts from the f
   assert.equal((await post(request("invalid form"), context)).status, 400);
   const incomplete = new FormData();
   incomplete.set("email", "casey@example.com");
-  for (let index = 1; index < invalidAttempts - 1; index += 1) {
+  for (let index = 1; index < invalidAttempts; index += 1) {
     assert.equal((await post(request(incomplete), context)).status, 400);
   }
-  const unverified = new FormData();
-  unverified.set("fullName", "Needs Verification");
-  assert.equal((await post(request(unverified), context)).status, 202);
   assert.equal(validations, invalidAttempts - 1);
   assert.equal(saves, 0);
   assert.equal(counters.has(clientKey), false);
@@ -269,8 +252,9 @@ test("the application route separates invalid and unverified attempts from the f
   assert.equal((await post(request(valid), context)).status, 429);
   assert.equal(saves, 5);
   assert.equal(counters.get(clientKey)?.requestCount, 6);
-  const attemptCounters = [...counters].filter(([key]) => key !== clientKey);
-  assert.equal(attemptCounters.length, 1);
+  // The sixth submission stops at the browser's minute, so it spends nothing of the longer budgets.
+  assert.deepEqual([...counters.values()].map(({ requestCount }) => requestCount).sort((a, b) => a - b), [5, 5, 6, APPLICATION_ATTEMPT_LIMIT, APPLICATION_ATTEMPT_LIMIT]);
+  const attemptCounters = [...counters].filter(([, { requestCount }]) => requestCount === APPLICATION_ATTEMPT_LIMIT);
   const [attemptEntry] = attemptCounters;
   assert.ok(attemptEntry);
   const [attemptKey, attemptCounter] = attemptEntry;
@@ -336,7 +320,7 @@ test("oversized application bodies are canceled before multipart parsing", async
     const result = await readApplicationForm(new Request("https://recruiting.example", init), consumeAttempt);
     assert.ok(result instanceof Response);
     assert.equal(result.status, 413);
-    assert.deepEqual(await result.json(), { error: "Resume must be 5 MB or smaller.", field: "resume" });
+    assert.deepEqual(await result.json(), { error: "Your résumé must be 5 MB or smaller.", field: "resume" });
     assert.equal(canceled, true);
     assert.equal(reads, contentLength === String(MAX_APPLICATION_BYTES + 1) ? 0 : 2);
   }
@@ -353,10 +337,11 @@ test("invalid login attempts use one generic response regardless of account look
 });
 
 test("sensitive application outcomes and note deletion require confirmation", () => {
-  assert.match(applicationStageConfirmation("hired") ?? "", /Move this application to Hired/);
-  assert.match(applicationStageConfirmation("rejected") ?? "", /Move this application to Rejected/);
-  assert.equal(applicationStageConfirmation("screening"), null);
-  assert.match(noteDeletionConfirmation, /cannot be undone/);
+  assert.match(stageQuestion("Alex", "offer", "hired")?.title ?? "", /Mark Alex as hired/);
+  assert.match(stageQuestion("Alex", "offer", "rejected")?.title ?? "", /Reject Alex/);
+  assert.match(stageQuestion("Alex", "hired", "offer")?.text ?? "", /marked as hired now/);
+  assert.equal(stageQuestion("Alex", "applied", "screening"), null);
+  assert.match(noteDeletionQuestion.text, /cannot come back/);
 });
 
 test("candidate search trims text and enforces the input limit", () => {

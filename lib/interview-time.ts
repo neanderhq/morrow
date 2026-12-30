@@ -35,6 +35,9 @@ export function resolveWallTime(value: unknown, timeZone: string): Date | null {
   return matches.length === 1 ? matches[0] : null;
 }
 
+/** Five minutes of grace, for an interview booked as it starts. */
+export const hasPassed = (start: Date, now = Date.now()) => start.getTime() < now - 5 * minute;
+
 export function displayInterviewTime(value: string | Date, timeZone: string) {
   return new Intl.DateTimeFormat("en", { dateStyle: "medium", timeStyle: "short", timeZone }).format(new Date(value));
 }

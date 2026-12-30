@@ -8,6 +8,8 @@ function signature(secret: string, email: string, expires: number) {
     .digest().subarray(0, 16).toString("base64url");
 }
 
+// Nobody is sent a code any more. One that was sent before that change is still accepted while it lasts,
+// so an application that was half finished keeps its confirmed address.
 // The proof belongs to the mailbox. It can be used from any browser or opening
 // even when the shared recipient budget prevents sending another email.
 export function issueApplicationEmailCode(secret: string, email: string, now = Date.now()) {

@@ -11,10 +11,10 @@ function crc32(data: Buffer) {
   return (crc ^ 0xffffffff) >>> 0;
 }
 
-function makeDocx() {
+function makeDocx(target = "word/document.xml") {
   const files = [
     ["[Content_Types].xml", "<Types><Override PartName=\"/word/document.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml\"/></Types>"],
-    ["_rels/.rels", "<Relationships><Relationship Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"word/document.xml\"/></Relationships>"],
+    ["_rels/.rels", `<Relationships><Relationship Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="${target}"/></Relationships>`],
     ["word/document.xml", "<w:document><w:body><w:p/></w:body></w:document>"],
   ] as const;
   const localParts: Buffer[] = [];
@@ -73,7 +73,7 @@ function makePdf() {
 }
 
 test("resume validation checks empty, actual PDF signature, and size boundaries", () => {
-  assert.deepEqual(validateResumeBytes(Buffer.alloc(0)), { ok: false, error: "Choose a resume file; the selected file is empty." });
+  assert.deepEqual(validateResumeBytes(Buffer.alloc(0)), { ok: false, error: "This file is empty. Choose your résumé again." });
   assert.deepEqual(validateResumeBytes(makePdf()), { ok: true, type: "pdf" });
   assert.equal(validateResumeBytes(Buffer.from("%PDF-1.7\njust a text file")).ok, false);
   assert.equal(validateResumeBytes(Buffer.from("%PDF-1.7\ntrailer << /Root 1 0 R >>\nstartxref\n0\n%%EOF\n")).ok, false);
@@ -85,7 +85,61 @@ test("resume validation checks empty, actual PDF signature, and size boundaries"
   assert.equal(validateResumeBytes(Buffer.alloc(MAX_RESUME_BYTES + 1)).ok, false);
 });
 
+/** Builds a PDF from numbered objects, so each test can bend one part of it. */
+function pdf({ objects, entries = (offsets) => offsets, trailer = "", tail = "" }: {
+  objects: string[]; entries?: (offsets: string[]) => string[]; trailer?: string; tail?: string;
+}) {
+  let document = "%PDF-1.4\n%\u00e2\u00e3\u00cf\u00d3\n";
+  const offsets = ["0000000000 65535 f "];
+  objects.forEach((body, index) => {
+    offsets.push(`${String(document.length).padStart(10, "0")} 00000 n `);
+    document += `${index + 1} 0 obj\n${body}\nendobj\n`;
+  });
+  const table = entries(offsets);
+  const start = document.length;
+  document += `xref\n0 ${table.length}\n${table.join("\n")}\ntrailer\n<< /Size ${table.length} /Root 1 0 R ${trailer}>>\nstartxref\n${start}\n%%EOF\n${tail}`;
+  return document;
+}
+const page = ["<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] /Count 1 >>", "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] >>"];
+const check = (document: string) => validateResumeBytes(Buffer.from(document, "latin1")).ok;
+
+test("PDFs that ordinary programs write are accepted", () => {
+  assert.equal(check(pdf({ objects: page })), true);
+  // macOS leaves entries in use that point at nothing.
+  assert.equal(check(pdf({ objects: page, entries: (offsets) => [...offsets, "0000000000 00000 n "] })), true, "an unused entry");
+  // A few programs add bytes after the end mark.
+  assert.equal(check(pdf({ objects: page, tail: "\0\0\0appended" })), true, "bytes after the end");
+  // Saving again appends changed objects and a second table that names the first.
+  const first = pdf({ objects: page });
+  const changed = `${first}3 0 obj\n<< /Type /Page /Parent 2 0 R /Rotate 90 >>\nendobj\n`;
+  const again = `${changed}xref\n3 1\n${String(first.length).padStart(10, "0")} 00000 n \ntrailer\n<< /Size 4 /Root 1 0 R /Prev ${first.indexOf("xref\n0")} >>\nstartxref\n${changed.length}\n%%EOF\n`;
+  assert.equal(check(again), true, "saved again");
+  // Newer programs pack the catalog and the table.
+  const packed = "%PDF-1.7\n1 0 obj\n<< /Type /ObjStm /N 2 /First 8 /Length 4 >>\nstream\nabcd\nendstream\nendobj\n";
+  assert.equal(check(`${packed}2 0 obj\n<< /Type /XRef /Size 3 /W [1 2 1] /Root 5 0 R /Length 4 >>\nstream\nabcd\nendstream\nendobj\nstartxref\n${packed.length}\n%%EOF\n`), true, "packed table");
+});
+
+test("fake, broken and running PDFs are refused", () => {
+  const whole = pdf({ objects: page });
+  assert.equal(check(whole.slice(0, whole.length / 2)), false, "cut off");
+  assert.equal(check(`<script>alert(1)</script>${whole}`), false, "a web page in front");
+  assert.equal(check(whole + "x".repeat(2000)), false, "another file behind");
+  assert.equal(check(pdf({ objects: ["<< /Type /Pages >>", ...page.slice(1)] })), false, "no catalog");
+  assert.equal(check(pdf({ objects: [page[0].replace(">>", "/OpenAction 4 0 R >>"), page[1], page[2], "<< /S /JavaScript /JS (app.alert(1)) >>"] })), false, "a script");
+  assert.equal(check(pdf({ objects: [page[0].replace(">>", "/OpenAction 4 0 R >>"), page[1], page[2], "<< /Type /Action /S/Launch /F (cmd.exe) >>"] })), false, "a program");
+  assert.equal(check("%PDF-1.7\n<html></html>\nstartxref\n10\n%%EOF\n"), false, "only the marks of a PDF");
+});
+
+test("checking a large file with many repeated marks stays quick", () => {
+  const started = performance.now();
+  const noise = "/Type /XRef obj /Root 1 0 R ".repeat(Math.floor(MAX_RESUME_BYTES / 30));
+  assert.equal(check(`%PDF-1.7\n${noise}\nstartxref\n10\n%%EOF\n`), false);
+  assert.ok(performance.now() - started < 3000);
+});
+
 test("DOCX validation requires a ZIP with Word document structure", () => {
   assert.deepEqual(validateResumeBytes(makeDocx()), { ok: true, type: "docx" });
+  assert.deepEqual(validateResumeBytes(makeDocx("/word/document.xml")), { ok: true, type: "docx" });
+  assert.equal(validateResumeBytes(makeDocx("other/file.xml")).ok, false);
   assert.equal(validateResumeBytes(Buffer.from("PK but not a valid archive")).ok, false);
 });

@@ -113,9 +113,11 @@ try {
     assert.equal((await call('/api/staff', { cookie: session.cookie })).response.status, 403);
     assert.equal((await call('/api/invitations', { method: 'POST', cookie: session.cookie, body: { email: `blocked-${suffix}@example.invalid`, role: 'recruiter' } })).response.status, 403);
     if (account.role === 'recruiter') {
-      const privatePage = await call('/staff', { cookie: session.cookie, redirect: 'manual' });
-      assert.equal(privatePage.response.status, 307, 'Non-Admin staff page requests are redirected');
-      assert.equal(new URL(privatePage.response.headers.get('location'), origin).pathname, '/dashboard');
+      for (const [from, to] of [['/staff', '/settings/people'], ['/settings/people', '/settings/profile']]) {
+        const privatePage = await call(from, { cookie: session.cookie, redirect: 'manual' });
+        assert.equal(privatePage.response.status, 307, 'Non-Admin staff page requests are redirected');
+        assert.equal(new URL(privatePage.response.headers.get('location'), origin).pathname, to);
+      }
     }
   }
 

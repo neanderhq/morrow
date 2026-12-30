@@ -1,9 +1,19 @@
-import { getMember } from "../../../server/access";
+import { redirect } from "next/navigation";
+import { PageHeading } from "@/components/app-shell";
 import { ApplicationsList } from "../../../components/applications-list";
+import { getMember } from "../../../server/access";
+import { knownStages, listAddress } from "../../../server/list-address";
+import { listApplications, listPageSize } from "../../../server/lists";
 
-export default async function ApplicationsPage({ searchParams }: { searchParams: Promise<{ job?: string; stage?: string; search?: string }> }) {
+export default async function ApplicationsPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const member = await getMember();
-  if (!member) return null;
-  const { job, stage, search } = await searchParams;
-  return <div className="grid min-w-0 gap-6"><header><h1 className="text-2xl">Applications</h1><p className="mt-2 text-muted-foreground">Search and filter applications for jobs you manage or are assigned to.</p></header><ApplicationsList jobId={job} stage={stage} search={search} /></div>;
+  if (!member) redirect("/login");
+  const { search, page, many } = listAddress(await searchParams);
+  const list = await listApplications(member, { search, page, jobIds: many("job"), stages: knownStages(many("stage")) });
+  return <>
+    <PageHeading title="Applications" description="Everyone who applied, newest first." />
+    <ApplicationsList {...list} pageSize={listPageSize} />
+  </>;
 }
+
+export const metadata = { title: "Applications" };

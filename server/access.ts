@@ -14,6 +14,7 @@ export type ActiveMember = {
   role: StaffRole;
   workspaceId: string;
   workspaceName: string;
+  logoUpdatedAt: Date | null;
 };
 
 export async function getMember(requestHeaders?: Headers): Promise<ActiveMember | null> {
@@ -27,6 +28,7 @@ export async function getMember(requestHeaders?: Headers): Promise<ActiveMember 
     role: memberships.role,
     workspaceId: memberships.workspaceId,
     workspaceName: workspaces.name,
+    logoUpdatedAt: workspaces.logoUpdatedAt,
   }).from(memberships).innerJoin(workspaces, eq(memberships.workspaceId, workspaces.id)).innerJoin(user, eq(memberships.userId, user.id)).where(and(
     eq(memberships.userId, userId),
     eq(memberships.active, true),

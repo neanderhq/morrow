@@ -1,8 +1,14 @@
+import { redirect } from "next/navigation";
 import { CandidatesList } from "../../../components/candidates-list";
+import { getMember } from "../../../server/access";
+import { listAddress } from "../../../server/list-address";
+import { listCandidates, listPageSize } from "../../../server/lists";
 
-export default function CandidatesPage() {
-  return <div className="grid gap-6">
-    <header><h1 className="text-2xl">Candidates</h1><p className="mt-2 text-muted-foreground">Search candidates from applications you can access.</p></header>
-    <CandidatesList />
-  </div>;
+export default async function CandidatesPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
+  const member = await getMember();
+  if (!member) redirect("/login");
+  const { search, page } = listAddress(await searchParams);
+  return <CandidatesList {...await listCandidates(member, { search, page })} pageSize={listPageSize} />;
 }
+
+export const metadata = { title: "Candidates" };

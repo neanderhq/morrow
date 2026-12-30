@@ -1,8 +1,10 @@
-import { and, desc, eq, gt, isNull } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 import { getMember } from "../../../server/access";
 import { getDb } from "../../../server/db";
 import { forbidden, sameOrigin, unauthorized } from "../../../server/http";
-import { createActionToken, encryptActionToken, hashActionToken, invitationLinksForAdmin, validEmail, validRole } from "../../../server/security";
+import { createActionToken, encryptActionToken, hashActionToken, validEmail, validRole } from "../../../server/security";
+import { sendInvitation } from "../../../server/invitation-email";
+import { listInvitations } from "../../../server/people";
 import { canManageStaff } from "../../../server/policy";
 import { auditEvents, invitations, memberships, user } from "../../../server/schema";
 
@@ -10,12 +12,8 @@ export async function GET(request: Request) {
   const member = await getMember(request.headers);
   if (!member) return unauthorized();
   if (!canManageStaff(member.role)) return forbidden();
-  const db = getDb();
-  const rows = await db.select({ id: invitations.id, email: invitations.email, role: invitations.role, expiresAt: invitations.expiresAt, encryptedToken: invitations.encryptedToken })
-    .from(invitations).where(and(eq(invitations.workspaceId, member.workspaceId), isNull(invitations.acceptedAt), gt(invitations.expiresAt, new Date())))
-    .orderBy(desc(invitations.createdAt));
-  const origin = process.env.BETTER_AUTH_URL || new URL(request.url).origin;
-  return Response.json({ invitations: invitationLinksForAdmin(rows, origin) }, { headers: { "Cache-Control": "private, no-store" } });
+  const invitations = await listInvitations(member.workspaceId, process.env.BETTER_AUTH_URL || new URL(request.url).origin);
+  return Response.json({ invitations }, { headers: { "Cache-Control": "private, no-store" } });
 }
 
 export async function POST(request: Request) {
@@ -30,7 +28,7 @@ export async function POST(request: Request) {
   const db = getDb();
   const [existing] = await db.select({ id: user.id }).from(user).innerJoin(memberships, eq(user.id, memberships.userId))
     .where(and(eq(memberships.workspaceId, member.workspaceId), eq(user.email, email))).limit(1);
-  if (existing) return Response.json({ error: "This email already belongs to the workspace." }, { status: 409 });
+  if (existing) return Response.json({ error: "This person is already in the workspace." }, { status: 409 });
   const token = createActionToken();
   await db.delete(invitations).where(and(eq(invitations.workspaceId, member.workspaceId), eq(invitations.email, email), isNull(invitations.acceptedAt)));
   const [invitation] = await db.insert(invitations).values({
@@ -45,5 +43,6 @@ export async function POST(request: Request) {
   await db.insert(auditEvents).values({
     workspaceId: member.workspaceId, actorUserId: member.userId, action: "staff.invited", entityType: "staff_invitation", entityId: invitation.id, details: { email, role: body.role },
   });
-  return Response.json({ expiresInDays: 7, email, role: body.role }, { status: 201 });
+  const sent = await sendInvitation({ id: invitation.id, workspaceId: member.workspaceId, email, role: body.role, token }, { name: member.name, company: member.workspaceName });
+  return Response.json({ id: invitation.id, expiresInDays: 7, email: sent, role: body.role }, { status: 201 });
 }

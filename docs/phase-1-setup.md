@@ -13,14 +13,14 @@ PostgreSQL, the Firebase Auth emulator and the SES fixture.
 ## First Admin and role checks
 
 1. Open the app from its root, enter the company name, your name, a work email, and a password of at least 12 characters. The first successful setup creates the workspace and makes that account Admin.
-2. Sign in at `/login`. From **Staff**, invite one test account for each of Recruiter, Hiring Manager, and Interviewer. Copy each generated link and open it in a separate browser profile to set a name and password. Links are single-use and expire after seven days.
-3. Sign in as each role. All roles can use Dashboard, Jobs, Applications, and their own Profile. Only Admin sees Staff; entering `/staff` as another role returns to Dashboard, and staff APIs return `403`.
+2. Sign in at `/login`. From **Settings, People**, invite one test account for each of Recruiter, Hiring Manager, and Interviewer. Open each emailed link, or copy it from the invitation's menu when email is off, and open it in a separate browser profile to set a name and password. Links are single-use and expire after seven days.
+3. Sign in as each role. All roles can use Dashboard, Jobs, Applications, and their own Profile. Only Admin sees People, General, Email and Activity in Settings; `/staff` as another role leads to their own Profile, and staff APIs return `403`.
 4. As Admin, change a test user's role and verify the new access on the next request. Deactivate a test user and verify their existing session ends and sign-in is rejected. The workspace always retains at least one active Admin.
-5. Use **Reset password** on an active staff account. Copy and share the generated one-hour link through a trusted channel, then set a new password. The link is one-time; existing passwords are not shown.
+5. Use **Create password link** in the menu of an active person. Copy and share the generated one-hour link through a trusted channel, then set a new password. The link is one-time; existing passwords are not shown.
 
 For a clean local database, `pnpm test:phase1` runs an HTTP integration check across all four roles, invitations, access denial, reset, deactivation, logout, and health. It creates and removes its test workspace and must only be run against the documented disposable local database.
 
-Share invitation and Admin-generated reset links directly with their named recipient. Candidate rejection uses a separate managed-email workflow.
+Share copied links directly with their named recipient only.
 
 ## Stage 2 review
 
@@ -29,9 +29,9 @@ From the prepared app, staff sign in at `/login`; the public careers page is `/c
 1. As Admin or Recruiter, open **Jobs**, create a job with its department, location, employment type, remote setting, description, and any assigned Hiring Manager or Interviewers. A Hiring Manager is optional. Edit it, publish it, close it, and reopen it. The Jobs list supports status filtering and links to the job's applications.
 2. Sign in as the assigned Hiring Manager and Interviewer. Confirm each sees only assigned jobs and related applications. Try job create/edit/status APIs as either role; they must return `403`.
 3. Open `/careers` in a logged-out browser. Confirm only Published jobs appear. Open a Draft URL directly and confirm it is not found; open a Closed job URL and confirm the “no longer accepting applications” message.
-4. Submit a PDF and a real DOCX. Also try a renamed non-document file, an empty file, a file larger than 5 MB, and a second application with the same email/job. Errors should be clear and preserve the typed form fields. The same email can apply to a different job.
+4. Submit a PDF and a real DOCX. Also try a renamed non-document file, an empty file, a file larger than 5 MB, and a second application with the same email/job (an exact copy is kept once, a different one is kept too, and the answer is the same). Errors should be clear and preserve the typed form fields. The same email can apply to a different job.
 5. Confirm the success page appears after submission. Open the application as Admin/Recruiter and as assigned staff, download its resume, then retry its direct download URL while logged out and as staff assigned to a different job; both must be denied.
-6. As Admin, check **Recent audit activity** on Jobs after creating/editing/publishing/closing/reopening jobs and receiving an application. Confirm the actor and time appear; non-Admins cannot read `/api/audit`.
+6. As Admin, check **Settings, Activity** after creating/editing/publishing/closing/reopening jobs and receiving an application. Confirm the actor and time appear; non-Admins cannot read `/api/audit`.
 
 `pnpm test:phase2` runs the local database-backed API checks against the documented local app/database. Set `PHASE2_ADMIN_EMAIL` and `PHASE2_ADMIN_PASSWORD` in the shell to an existing local Admin account before running it. The script creates uniquely named temporary staff, jobs, candidates, applications, and audit events, then removes only those uniquely named test records; it does not reset or delete the workspace. The focused unit checks run with `pnpm test`.
 
@@ -43,7 +43,7 @@ Apply the additive migration with `pnpm db:migrate` before previewing Stage 3. T
 2. Open an application, move it through Applied, Screening, Interview, Offer, Hired, or Rejected as Admin or Recruiter. As a Hiring Manager, move only an assigned application's stage. As an Interviewer, confirm the stage control is unavailable and the API rejects direct changes. Open another application from the same candidate and confirm its stage/history remains separate.
 3. Add notes as assigned staff. Confirm the author and time are shown, newest notes appear first, another user cannot delete them, and the author or an Admin can delete them. There is no note editing action.
 4. Open a candidate from an application. Confirm the page shows only applications accessible to the signed-in staff member; a candidate with no accessible applications returns not found.
-5. As Admin, check **Recent audit activity** for stage changes and notes added or deleted. Non-Admins must continue to receive `403` from `/api/audit`.
+5. As Admin, check **Settings, Activity** for stage changes and notes added or deleted. Non-Admins must continue to receive `403` from `/api/audit`.
 
 `pnpm test:phase3` runs the local database-backed API checks. Set `PHASE3_ADMIN_EMAIL` and `PHASE3_ADMIN_PASSWORD` in the shell for an existing local Admin. It creates uniquely named staff, jobs, candidates, applications, notes, and audit events and removes only its own test records. Run it only against the documented local database after applying migrations; it never resets the workspace. `pnpm test` includes the focused role and stage-policy tests.
 
@@ -51,8 +51,8 @@ Apply the additive migration with `pnpm db:migrate` before previewing Stage 3. T
 
 Stage 4 adds the Admin-only `/audit` page with action, actor, and inclusive date-range filters plus 25-entry pagination. It uses the existing `audit_event` table, so no database migration is required. Invitation acceptance and Admin-generated password reset links are now recorded alongside staff invitations, role changes, deactivations and reactivations, job actions, applications, stage changes, and note changes.
 
-1. Sign in as Admin and open **Audit**. Combine action, user, and date filters; move between pages; verify each entry identifies the actor, affected record, and time. Follow links to records that still exist.
-2. As another role, open `/audit` directly and request `/api/audit`; the page returns to Dashboard and the API returns `403`. While logged out, `/audit` redirects to sign-in and `/api/audit` returns `401`.
+1. Sign in as Admin and open **Settings, Activity**. Combine action, user, and date filters; move between pages; verify each entry identifies the actor, affected record, and time. Follow links to records that still exist.
+2. As another role, open `/audit` directly and request `/api/audit`; the page leads to their own Profile and the API returns `403`. While logged out, `/audit` redirects to sign-in and `/api/audit` returns `401`.
 3. As Admin, create an invitation, accept it, change a staff role, generate a password reset link, and deactivate then reactivate a test account. Confirm each action appears in Audit. Existing job, application, stage, and note actions should also appear there.
 4. At 375 px wide, check Dashboard, Jobs, Staff, Applications, application details, Candidate details, and public Careers/apply pages. Confirm the page itself does not scroll sideways and long names or email addresses wrap instead of being shortened.
 

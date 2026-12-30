@@ -1,37 +1,46 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
-import { Badge } from "../../../../components/ui/badge";
-import { Card, CardContent } from "../../../../components/ui/card";
+import { cache } from "react";
+import { PageHeading } from "@/components/app-shell";
+import { LocalTime } from "@/components/local-time";
+import { PageName } from "@/components/page-name";
+import { SamePerson } from "@/components/same-person";
+import { StageBadge } from "@/components/stage-badge";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { getMember } from "../../../../server/access";
 import { getCandidateView } from "../../../../server/candidate-view";
+import { maybeSamePerson } from "../../../../server/same-person";
 import { isUuid } from "../../../../server/recruiting";
 
-const stageLabels: Record<string, string> = {
-  applied: "Applied", screening: "Screening", interview: "Interview",
-  offer: "Offer", hired: "Hired", rejected: "Rejected",
-};
+const load = cache(async (id: string) => {
+  const member = await getMember();
+  return member && isUuid(id) ? getCandidateView(member, id) : null;
+});
+type Props = { params: Promise<{ id: string }> };
 
-export default async function CandidateDetailPage({ params }: { params: Promise<{ id: string }> }) {
+export async function generateMetadata({ params }: Props): Promise<Metadata> {
+  return { title: (await load((await params).id))?.candidate.name ?? "Not found" };
+}
+
+export default async function CandidateDetailPage({ params }: Props) {
   const member = await getMember();
   if (!member) redirect("/login");
-  const { id } = await params;
-  if (!isUuid(id)) notFound();
-  const view = await getCandidateView(member, id);
+  const view = await load((await params).id);
   if (!view) notFound();
-  return <div className="grid gap-6">
-    <header>
-      <Link href="/applications" className="text-sm text-muted-foreground hover:text-foreground">← Applications</Link>
-      <h1 className="mt-3 [overflow-wrap:anywhere] text-2xl">{view.candidate.name}</h1>
-      {view.candidate.email && <p className="mt-2 break-words text-muted-foreground [overflow-wrap:anywhere]">{view.candidate.email}</p>}
-    </header>
-    <section className="grid gap-3">
-      <div><h2 className="text-base font-semibold">Applications</h2><p className="mt-1 text-sm text-muted-foreground">Only applications you are assigned to are shown.</p></div>
-      {view.applications.map((application) => <Card className="py-0" key={application.id}>
-        <CardContent className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between sm:p-6">
-          <div className="min-w-0"><h3 className="break-words [overflow-wrap:anywhere] text-sm font-semibold">{application.jobTitle}</h3><p className="mt-1 text-sm text-muted-foreground">Received {application.createdAt.toLocaleDateString()}</p></div>
-          <div className="flex flex-wrap items-center gap-3"><Badge variant="secondary">{stageLabels[application.stage] ?? application.stage}</Badge><Link className="text-sm font-medium text-primary underline underline-offset-4" href={`/applications/${application.id}`}>Review application</Link></div>
-        </CardContent>
-      </Card>)}
-    </section>
-  </div>;
+  const { candidate, applications } = view;
+  const same = await maybeSamePerson(member, candidate.id, candidate.email);
+  return <>
+    <PageName name={candidate.name} />
+    <PageHeading title={candidate.name} description={candidate.email && <><a href={`mailto:${candidate.email}`} className="hover:underline">{candidate.email}</a>{!candidate.confirmed && " · Not confirmed"}</>} />
+    {same.length > 0 && <section aria-label="Same email" data-panel="" className="mb-4 grid gap-1 px-4 py-3 text-sm"><p>May be the same person, because the email address is the same:</p><SamePerson people={same} /></section>}
+    <div data-table-frame="" role="region" aria-label="Applications" tabIndex={0} className="overflow-x-auto"><Table>
+      <TableHeader><TableRow><TableHead data-list-count="" className="whitespace-nowrap">{applications.length} {applications.length === 1 ? "application" : "applications"}</TableHead><TableHead>Stage</TableHead><TableHead>Received</TableHead></TableRow></TableHeader>
+      <TableBody>{applications.map((item) => <TableRow key={item.id}>
+        <TableCell className="min-w-48 font-medium [overflow-wrap:anywhere]"><Link href={`/applications/${item.id}`} className="hover:underline">{item.jobTitle}</Link></TableCell>
+        <TableCell><StageBadge stage={item.stage} /></TableCell>
+        <TableCell className="whitespace-nowrap"><LocalTime value={item.createdAt} day /></TableCell>
+      </TableRow>)}</TableBody>
+    </Table></div>
+  </>;
 }

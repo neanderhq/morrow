@@ -1,24 +1,20 @@
-import type { StaffRole } from "./policy";
+import type { ApplicationStage, StaffRole } from "./policy";
+import { stageLabels } from "./stages.ts";
 
-const roleLabels: Record<StaffRole, string> = {
-  admin: "Admin",
-  recruiter: "Recruiter",
-  hiring_manager: "Hiring Manager",
-  interviewer: "Interviewer",
-};
+export type Question = { title: string; text: string; action: string; destructive?: boolean };
 
-export function staffRoleChangeConfirmation(name: string, currentRole: StaffRole, nextRole: StaffRole) {
-  if (currentRole === nextRole) return null;
-  const assignmentWarning = currentRole === "hiring_manager" && nextRole !== "hiring_manager"
-    ? " Reassign this person's jobs to another Hiring Manager first, or the change will be blocked."
-    : "";
-  return `Change ${name}'s role to ${roleLabels[nextRole]}?${assignmentWarning}`;
+/** What to say before someone stops being a hiring manager. */
+export function roleChangeWarning(from: StaffRole, to: StaffRole) {
+  return from === "hiring_manager" && to !== "hiring_manager" ? "If this person is responsible for jobs, choose another hiring manager there first." : "";
 }
 
-export function applicationStageConfirmation(stage: string) {
-  if (stage !== "hired" && stage !== "rejected") return null;
-  const label = stage === "hired" ? "Hired" : "Rejected";
-  return `Move this application to ${label}? This change will be added to its stage history.`;
+/** The question before a stage change that matters to someone: hiring, rejecting, or taking either back. */
+export function stageQuestion(name: string, from: ApplicationStage, to: ApplicationStage): Question | null {
+  if (from === to) return null;
+  if (to === "rejected") return { title: `Reject ${name}?`, text: "No email is sent. You can write one under Rejection email.", action: "Reject", destructive: true };
+  if (to === "hired") return { title: `Mark ${name} as hired?`, text: "The job stays open until you close it.", action: "Mark as hired" };
+  if (from === "hired" || from === "rejected") return { title: `Move ${name} back to ${stageLabels[to]}?`, text: `This person is marked as ${stageLabels[from].toLowerCase()} now.`, action: `Move to ${stageLabels[to]}` };
+  return null;
 }
 
-export const noteDeletionConfirmation = "Delete this note? This action cannot be undone.";
+export const noteDeletionQuestion: Question = { title: "Delete this note?", text: "It is gone for everyone and cannot come back.", action: "Delete note", destructive: true };

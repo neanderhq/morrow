@@ -11,7 +11,7 @@ import {
   pgTable,
   text,
   timestamp,
-  unique,
+  unique, uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
 import { user } from "./auth-schema";
@@ -26,6 +26,8 @@ const binary = customType<{ data: Buffer; driverData: Buffer }>({ dataType: () =
 export const workspaces = pgTable("workspace", {
   id: uuid("id").defaultRandom().primaryKey(),
   name: text("name").notNull(),
+  logo: binary("logo"),
+  logoUpdatedAt: timestamp("logo_updated_at", { withTimezone: true }),
   singletonKey: text("singleton_key").default("primary").notNull().unique(),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
@@ -55,6 +57,9 @@ export const invitations = pgTable("staff_invitation", {
   encryptedToken: text("encrypted_token"),
   expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
   acceptedAt: timestamp("accepted_at", { withTimezone: true }),
+  // When the last email left and how it went: sent, failed or off. Empty for older invitations.
+  sentAt: timestamp("sent_at", { withTimezone: true }),
+  emailStatus: text("email_status"),
   createdBy: text("created_by").notNull().references(() => user.id),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
 }, (table) => [index("staff_invitation_workspace_email_idx").on(table.workspaceId, table.email)]);
@@ -132,12 +137,15 @@ export const applications = pgTable("application", {
   resumeName: text("resume_name"),
   resumeType: text("resume_type"),
   stage: text("stage").default("applied").notNull(),
+  // True after a code from the mailbox, false when nobody proved the address. Empty for older ones, which all had a code.
+  emailConfirmed: boolean("email_confirmed"),
   ownerId: text("owner_id").references(() => user.id),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
 }, (table) => [
   unique("application_workspace_id_unique").on(table.workspaceId, table.id),
-  unique("application_workspace_job_email_unique").on(table.workspaceId, table.jobId, table.applicantEmail),
+  // Only a confirmed address (or an older one, which had a code) is limited to one application per job.
+  uniqueIndex("application_workspace_job_confirmed_email_unique").on(table.workspaceId, table.jobId, table.applicantEmail).where(sql`${table.emailConfirmed} is distinct from false`),
   foreignKey({ name: "application_job_workspace_fk", columns: [table.workspaceId, table.jobId], foreignColumns: [jobs.workspaceId, jobs.id] }),
   foreignKey({ name: "application_candidate_workspace_fk", columns: [table.workspaceId, table.candidateId], foreignColumns: [candidates.workspaceId, candidates.id] }),
   check("application_stage_check", sql`${table.stage} in ('applied', 'screening', 'interview', 'offer', 'hired', 'rejected')`),

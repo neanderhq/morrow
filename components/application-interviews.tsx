@@ -1,157 +1,133 @@
 "use client";
 
-import { useEffect, useRef, useState, type FormEvent, type MouseEvent } from "react";
+import { CalendarPlus, LoaderCircle } from "lucide-react";
+import { useMemo, useState, type FormEvent } from "react";
+import { useAsk } from "@/components/ask";
+import { DateField, today } from "@/components/date-field";
+import { RowMenu } from "@/components/list-parts";
+import { LocalTime } from "@/components/local-time";
+import { RecordDrawer } from "@/components/record-drawer";
+import { SearchSelect } from "@/components/search-select";
+import { toast } from "@/components/toast";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { copyTextToClipboard } from "@/lib/copy-to-clipboard";
 import { displayInterviewTime, zonedLocalTime } from "@/lib/interview-time";
-import { formatStableDateTime } from "@/server/application-display";
-import { fieldStyle, useApplicationSection } from "./application-section";
+import { useUnsaved } from "@/lib/unsaved";
+import { useApplicationSection } from "./application-section";
 
-type Interview = {
-  id: string; interviewerId: string; interviewerName: string; startsAt: string; endsAt: string | null;
-  timeZone: string; location: string; status: string; revision: number;
+type Interview = { id: string; interviewerId: string; interviewerName: string; startsAt: string; endsAt: string | null; timeZone: string; location: string; status: string; revision: number };
+type State = {
+  canManage: boolean; closed: boolean; jobTitle: string; options: { id: string; name: string }[]; bookings: Interview[];
+  history: { id: string; interviewId: string; event: string; actorName: string | null; at: string }[];
 };
-type ScheduleState = {
-  canManage: boolean; closed: boolean; jobTitle: string; options: { id: string; name: string }[];
-  bookings: Interview[]; history: { id: string; interviewId: string; event: string; actorName: string | null; at: string }[];
-};
-type BookingDraft = { id: string; revision?: number; interviewerId: string; start: string; end: string; timeZone: string; location: string };
+type Draft = { id: string; revision?: number; interviewerId: string; day: string; time: string; minutes: number; timeZone: string; location: string };
 
-function makeDraft(existing: Interview | null, preferredTimeZone: string): BookingDraft {
-  return existing ? {
-    id: existing.id, revision: existing.revision, interviewerId: existing.interviewerId, timeZone: existing.timeZone,
-    start: zonedLocalTime(new Date(existing.startsAt), existing.timeZone),
-    end: existing.endsAt ? zonedLocalTime(new Date(existing.endsAt), existing.timeZone) : "", location: existing.location,
-  } : { id: crypto.randomUUID(), interviewerId: "", timeZone: preferredTimeZone, start: "", end: "", location: "" };
+const two = (value: number) => String(value).padStart(2, "0");
+const clock = (time: string) => new Intl.DateTimeFormat("en", { timeStyle: "short", timeZone: "UTC" }).format(new Date(`2026-01-01T${time}:00Z`));
+const length = (minutes: number) => minutes < 60 ? `${minutes} minutes` : minutes % 60 ? `${Math.floor(minutes / 60)} h ${minutes % 60} min` : minutes === 60 ? "1 hour" : `${minutes / 60} hours`;
+const quarterHours = Array.from({ length: 96 }, (_, index) => `${two(Math.floor(index / 4))}:${two(index % 4 * 15)}`);
+const lengths = [15, 30, 45, 60, 75, 90, 120, 180, 240];
+// Browsers list some cities under an older name only. People can search for either.
+const renamed: Record<string, string> = { "Asia/Calcutta": "Kolkata", "Asia/Katmandu": "Kathmandu", "Asia/Rangoon": "Yangon", "Asia/Saigon": "Ho Chi Minh City", "Europe/Kiev": "Kyiv" };
+const zoneName = (zone: string) => zone.replaceAll("_", " ");
+const done: Record<string, string> = { "interview.scheduled": "Booked", "interview.rescheduled": "Moved", "interview.cancelled": "Cancelled" };
+
+function draftOf(booking: Interview | null): Draft {
+  if (!booking) return { id: crypto.randomUUID(), interviewerId: "", day: "", time: "10:00", minutes: 60, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, location: "" };
+  const start = zonedLocalTime(new Date(booking.startsAt), booking.timeZone);
+  return { id: booking.id, revision: booking.revision, interviewerId: booking.interviewerId, day: start.slice(0, 10), time: start.slice(11), timeZone: booking.timeZone, location: booking.location,
+    minutes: booking.endsAt ? Math.round((Date.parse(booking.endsAt) - Date.parse(booking.startsAt)) / 60_000) : 60 };
 }
-
-function copyDetails(jobTitle: string, booking: Interview) {
+function when(booking: Interview) {
   const start = displayInterviewTime(booking.startsAt, booking.timeZone);
-  const end = booking.endsAt ? displayInterviewTime(booking.endsAt, booking.timeZone) : "End time unavailable";
-  const duration = booking.endsAt ? " (" + (Date.parse(booking.endsAt) - Date.parse(booking.startsAt)) / 60_000 + " minutes)" : "";
-  return ["Interview for " + jobTitle, start + " – " + end + " · " + booking.timeZone + duration, booking.location].join("\n");
+  const end = booking.endsAt && new Intl.DateTimeFormat("en", { timeStyle: "short", timeZone: booking.timeZone }).format(new Date(booking.endsAt));
+  return `${start}${end ? ` to ${end}` : ""} (${zoneName(booking.timeZone)})`;
 }
 
-const historyLabels: Record<string, string> = {
-  "interview.scheduled": "Scheduled", "interview.rescheduled": "Rescheduled", "interview.cancelled": "Cancelled",
-};
-
-export function ApplicationInterviews({ id }: { id: string }) {
-  const { data, error, notice, busy, request } = useApplicationSection<ScheduleState>("/api/applications/" + id + "/interviews");
-  const [draft, setDraft] = useState<BookingDraft | null>(null);
-  const [copyNotice, setCopyNotice] = useState("");
-  const [copyFallback, setCopyFallback] = useState("");
-  const [confirmCancel, setConfirmCancel] = useState<string | null>(null);
-  const firstField = useRef<HTMLSelectElement>(null);
-  const trigger = useRef<HTMLButtonElement | null>(null);
-  const editorOpen = draft !== null;
-  useEffect(() => { if (editorOpen) firstField.current?.focus(); }, [editorOpen]);
-
-  function openEditor(event: MouseEvent<HTMLButtonElement>, interview: Interview | null) {
-    trigger.current = event.currentTarget;
-    setDraft(makeDraft(interview, Intl.DateTimeFormat().resolvedOptions().timeZone));
-  }
-
-  function closeEditor() {
-    setDraft(null);
-    requestAnimationFrame(() => trigger.current?.focus());
-  }
-
-  async function save(event: FormEvent<HTMLFormElement>) {
+function InterviewDrawer({ booking, open, people, busy, error, save, close }: {
+  booking: Interview | null; open: boolean; people: State["options"]; busy: boolean; error: string; save: (draft: Draft) => Promise<boolean>; close: () => void;
+}) {
+  const [start] = useState(() => draftOf(booking)), [draft, setDraft] = useState(start), [missing, setMissing] = useState("");
+  const dirty = open && JSON.stringify(draft) !== JSON.stringify(start);
+  useUnsaved(dirty);
+  const zones = useMemo(() => [...new Set(["UTC", draft.timeZone, ...Intl.supportedValuesOf("timeZone")])].map((value) => ({ value, label: zoneName(value), detail: renamed[value] })), [draft.timeZone]);
+  const set = (change: Partial<Draft>) => { setMissing(""); setDraft((now) => ({ ...now, ...change })); };
+  async function submit(event: FormEvent) {
     event.preventDefault();
-    if (!draft) return;
+    if (!draft.interviewerId) return setMissing("Choose who holds the interview.");
+    if (!draft.day) return setMissing("Choose a day.");
+    if (await save(draft)) close();
+  }
+  return <RecordDrawer open={open} close={close} title={booking ? "Move interview" : "Book interview"} unsaved={dirty} saving={busy}
+    footer={<Button type="submit" form="interview-form" disabled={busy}>{busy && <LoaderCircle className="animate-spin" aria-hidden="true" />}{booking ? "Save new time" : "Book interview"}</Button>}>
+    <form id="interview-form" className="grid min-w-0 gap-4" onSubmit={submit}>
+      <p className="text-sm text-muted-foreground">Nobody is told automatically. Copy the details afterwards and send them yourself.</p>
+      {(missing || error) && <p role="alert" className="rounded-lg bg-destructive/10 px-4 py-3 text-sm text-destructive">{missing || error}</p>}
+      <div className="grid gap-2"><Label htmlFor="booking-interviewer">Interviewer</Label><SearchSelect id="booking-interviewer" label="Interviewer" empty="Choose a person" many="people" className="w-full" options={people.map((person) => ({ value: person.id, label: person.name }))} value={draft.interviewerId ? [draft.interviewerId] : []} onChange={([interviewerId = ""]) => set({ interviewerId })} /></div>
+      <div className="grid gap-2"><Label htmlFor="booking-day">Day</Label><DateField id="booking-day" label="Day" empty="Choose a day" min={today()} className="w-full" value={draft.day} onChange={(day) => set({ day })} /></div>
+      <div className="grid gap-4 sm:grid-cols-2">
+        <div className="grid gap-2"><Label htmlFor="booking-start">Start</Label><SearchSelect id="booking-start" label="Start" empty="Choose a time" many="times" className="w-full" options={[...new Set([...quarterHours, draft.time])].sort().map((value) => ({ value, label: clock(value), detail: value }))} value={[draft.time]} onChange={([time]) => set({ time })} /></div>
+        <div className="grid gap-2"><Label htmlFor="booking-length">Length</Label><SearchSelect id="booking-length" label="Length" empty="Choose a length" many="lengths" className="w-full" options={[...new Set([...lengths, draft.minutes])].sort((a, b) => a - b).map((value) => ({ value: String(value), label: length(value) }))} value={[String(draft.minutes)]} onChange={([minutes]) => set({ minutes: Number(minutes) })} /></div>
+      </div>
+      <div className="grid gap-2"><Label htmlFor="booking-zone">Time zone</Label><SearchSelect id="booking-zone" label="Time zone" empty="Choose a time zone" many="zones" className="w-full" options={zones} value={[draft.timeZone]} onChange={([timeZone]) => set({ timeZone })} /></div>
+      <div className="grid gap-2"><Label htmlFor="booking-location">Place or meeting link</Label><Input id="booking-location" required maxLength={300} value={draft.location} onChange={(event) => set({ location: event.target.value })} /></div>
+    </form>
+  </RecordDrawer>;
+}
+
+export function ApplicationInterviews({ id, name }: { id: string; name: string }) {
+  const { data, error, busy, request } = useApplicationSection<State>(`/api/applications/${id}/interviews`);
+  const [editing, setEditing] = useState<{ key: number; booking: Interview | null; open: boolean }>({ key: 0, booking: null, open: false });
+  const [copyProblem, setCopyProblem] = useState("");
+  const [ask, question] = useAsk();
+  const edit = (booking: Interview | null) => setEditing((now) => ({ key: now.key + 1, booking, open: true }));
+
+  async function save({ day, time, minutes, ...draft }: Draft) {
+    const start = `${day}T${time}`;
+    const end = new Date(Date.parse(`${start}:00Z`) + minutes * 60_000).toISOString().slice(0, 16);
     const action = draft.revision === undefined ? "schedule" : "reschedule";
-    if (await request({ ...draft, action }, action === "schedule" ? "Interview scheduled." : "Interview rescheduled.")) closeEditor();
+    const saved = await request({ ...draft, start, end, action });
+    if (saved) toast(action === "schedule" ? "Interview booked. Send the details to both people." : "Interview moved. Tell both people the new time.");
+    return Boolean(saved);
   }
-
-  async function copy(interview: Interview) {
-    if (!data) return;
-    const details = copyDetails(data.jobTitle, interview);
-    const copied = await copyTextToClipboard(details);
-    setCopyFallback(copied ? "" : details);
-    setCopyNotice(copied ? "Interview details copied. Share them with the candidate." : "Select and copy the interview details below.");
+  async function cancel(booking: Interview) {
+    if (!await ask({ title: "Cancel this interview?", text: `${booking.interviewerName} and ${name} are not told automatically. The interview stays in the list as cancelled.`, action: "Cancel interview", destructive: true })) return;
+    if (await request({ id: booking.id, revision: booking.revision, action: "cancel" })) toast("Interview cancelled");
   }
-
-  return <Card className="py-0" id="manual-interviews"><CardContent className="grid min-w-0 gap-5 p-6">
-    <div className="flex flex-wrap items-start justify-between gap-3">
-      <div><h2 className="text-base font-semibold">Interviews</h2><p className="text-sm text-muted-foreground">Record an agreed time and share the details manually.</p></div>
-      {data?.canManage && <Button type="button" disabled={data.closed || busy || editorOpen} onClick={(event) => openEditor(event, null)}>Schedule interview</Button>}
+  async function copy(booking: Interview) {
+    const details = [`Interview for ${data!.jobTitle}`, when(booking), booking.location].join("\n");
+    if (await copyTextToClipboard(details)) { setCopyProblem(""); toast("Details copied"); } else setCopyProblem(details);
+  }
+  return <div className="grid min-w-0 gap-4" id="manual-interviews">
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <h2 className="text-base font-semibold">Interviews</h2>
+      {data?.canManage && <Button type="button" disabled={data.closed || !data.options.length} onClick={() => edit(null)}><CalendarPlus />Book interview</Button>}
     </div>
-    {data?.closed && <p className="text-sm text-muted-foreground">Reopen the job to schedule or reschedule.</p>}
-    {draft && data && <form onSubmit={(event) => void save(event)} className="grid min-w-0 gap-3 rounded-lg border p-4"
-      aria-label={draft.revision === undefined ? "New interview" : "Reschedule interview"} aria-describedby="interview-error"
-      onKeyDown={(event) => { if (event.key === "Escape") { event.preventDefault(); closeEditor(); } }}>
-      <div className="grid min-w-0 gap-3 sm:grid-cols-2">
-        <div className="grid min-w-0 gap-2">
-          <Label htmlFor="booking-interviewer">Interviewer</Label>
-          <select ref={firstField} id="booking-interviewer" className={fieldStyle} required value={draft.interviewerId}
-            onChange={(event) => setDraft({ ...draft, interviewerId: event.target.value })}>
-            <option value="">Choose assigned interviewer</option>
-            {data.options.map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}
-          </select>
+    {data?.canManage && data.closed && <p className="text-sm text-muted-foreground">This job is closed. Reopen it to book or move interviews.</p>}
+    {data?.canManage && !data.closed && !data.options.length && <p className="text-sm text-muted-foreground">This job has no interviewers yet. Choose them under Jobs, Edit.</p>}
+    {error && !editing.open && <p role="alert" className="text-sm text-destructive">{error}</p>}
+    {copyProblem && <div className="grid gap-2"><p role="alert" className="text-sm text-destructive">Copying was blocked. Select this text and copy it.</p><pre className="whitespace-pre-wrap rounded-lg bg-muted p-4 font-sans text-sm [overflow-wrap:anywhere]">{copyProblem}</pre></div>}
+    {!data && !error && <p role="status" className="text-sm text-muted-foreground">Loading interviews…</p>}
+    {data && !data.bookings.length && <p className="text-sm text-muted-foreground">No interviews yet.</p>}
+    {!!data?.bookings.length && <ul data-panel="" className="divide-y text-sm">{data.bookings.map((booking) => {
+      const cancelled = booking.status === "cancelled", past = Date.parse(booking.endsAt ?? booking.startsAt) < Date.now();
+      return <li key={booking.id} className="flex items-start gap-3 px-4 py-3" aria-label={`Interview with ${booking.interviewerName}`}>
+        <div className="grid min-w-0 flex-1 gap-1 [overflow-wrap:anywhere]">
+          <div className="flex flex-wrap items-center gap-2"><strong className="font-medium">{booking.interviewerName}</strong><Badge variant="secondary" data-status-badge={cancelled ? "critical" : past ? "neutral" : "info"}>{cancelled ? "Cancelled" : past ? "Past" : "Booked"}</Badge></div>
+          <span>{when(booking)}</span><span className="text-muted-foreground">{booking.location}</span>
+          {data.history.filter((entry) => entry.interviewId === booking.id).map((entry) => <span key={entry.id} className="text-muted-foreground">{done[entry.event]} by {entry.actorName ?? "someone who left"}, <LocalTime value={entry.at} /></span>)}
         </div>
-        <div className="grid min-w-0 gap-2">
-          <Label htmlFor="booking-zone">Time zone</Label>
-          <input id="booking-zone" className={fieldStyle} required value={draft.timeZone} list="booking-zones"
-            onChange={(event) => setDraft({ ...draft, timeZone: event.target.value })} />
-          <datalist id="booking-zones">{["UTC", "Asia/Kolkata", "America/New_York", "America/Los_Angeles", "Europe/London"].map((zone) => <option key={zone} value={zone} />)}</datalist>
-        </div>
-        <div className="grid min-w-0 gap-2">
-          <Label htmlFor="booking-start">Start time</Label>
-          <input id="booking-start" className={fieldStyle} required type="datetime-local" value={draft.start}
-            onChange={(event) => setDraft({ ...draft, start: event.target.value })} />
-        </div>
-        <div className="grid min-w-0 gap-2">
-          <Label htmlFor="booking-end">End time</Label>
-          <input id="booking-end" className={fieldStyle} required type="datetime-local" value={draft.end}
-            onChange={(event) => setDraft({ ...draft, end: event.target.value })} />
-        </div>
-      </div>
-      <div className="grid gap-2">
-        <Label htmlFor="booking-location">Location or meeting link</Label>
-        <input id="booking-location" className={fieldStyle} required maxLength={300} value={draft.location}
-          onChange={(event) => setDraft({ ...draft, location: event.target.value })} />
-      </div>
-      <div className="flex flex-wrap gap-2">
-        <Button type="submit" disabled={busy}>{draft.revision === undefined ? "Save interview" : "Save new time"}</Button>
-        <Button variant="outline" type="button" onClick={closeEditor}>Close editor</Button>
-      </div>
-    </form>}
-    {data && data.bookings.length === 0 && <p className="text-sm text-muted-foreground">No interviews recorded for this application.</p>}
-    {data?.bookings.map((interview) => {
-      const cancelled = interview.status === "cancelled";
-      return <section key={interview.id} className="grid min-w-0 gap-3 rounded-lg border p-4" aria-label={"Interview with " + interview.interviewerName}>
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="[overflow-wrap:anywhere] text-sm font-semibold">{interview.interviewerName}</h3>
-          <span className="rounded-md bg-muted px-2 py-1 text-xs font-medium">{cancelled ? "Cancelled" : "Scheduled"}</span>
-        </div>
-        <p className="whitespace-pre-wrap text-sm [overflow-wrap:anywhere]">{copyDetails(data.jobTitle, interview)}</p>
-        {!cancelled && <div className="flex flex-wrap gap-2">
-          <Button size="sm" variant="outline" onClick={() => void copy(interview)}>Copy interview details</Button>
-          {data.canManage && <Button size="sm" variant="outline" disabled={data.closed || busy || editorOpen} onClick={(event) => openEditor(event, interview)}>Reschedule</Button>}
-          {data.canManage && <Button size="sm" variant="outline" disabled={busy || editorOpen} onClick={() => setConfirmCancel(interview.id)}>Cancel interview</Button>}
-        </div>}
-        {confirmCancel === interview.id && !cancelled && <div className="grid gap-2">
-          <p className="text-sm">Cancel this booking and keep it in history?</p>
-          <div className="flex flex-wrap gap-2">
-            <Button size="sm" variant="destructive" disabled={busy} onClick={async () => {
-              if (await request({ id: interview.id, revision: interview.revision, action: "cancel" }, "Interview cancelled.")) setConfirmCancel(null);
-            }}>Confirm cancellation</Button>
-            <Button size="sm" variant="outline" onClick={() => setConfirmCancel(null)}>Keep interview</Button>
-          </div>
-        </div>}
-        <ul className="grid gap-1 text-xs text-muted-foreground">
-          {data.history.filter((entry) => entry.interviewId === interview.id).map((entry) =>
-            <li key={entry.id} className="[overflow-wrap:anywhere]">{historyLabels[entry.event]} by {entry.actorName ?? "Former staff"} · {formatStableDateTime(entry.at)}</li>)}
-        </ul>
-      </section>;
-    })}
-    {copyFallback && <div className="grid gap-2"><Label htmlFor="interview-copy-text">Copyable interview details</Label>
-      <textarea id="interview-copy-text" className={fieldStyle} rows={4} readOnly value={copyFallback} /></div>}
-    {busy && !data && <p className="text-sm text-muted-foreground">Loading interviews…</p>}
-    <div id="interview-error" role="alert" className={error ? "text-sm text-destructive" : "empty:-mt-5"}>{error}</div>
-    <div role="status" className="text-sm text-muted-foreground empty:-mt-5">{notice || copyNotice}</div>
-  </CardContent></Card>;
+        {!cancelled && <RowMenu name={`the interview with ${booking.interviewerName}`} actions={[
+          { label: "Copy details", run: () => void copy(booking) },
+          data.canManage && !data.closed && { label: "Move", run: () => edit(booking) },
+          data.canManage && { label: "Cancel interview", destructive: true, run: () => void cancel(booking) },
+        ]} />}
+      </li>;
+    })}</ul>}
+    {data?.canManage && <InterviewDrawer key={editing.key} booking={editing.booking} open={editing.open} people={data.options} busy={busy} error={error} save={save} close={() => setEditing((now) => ({ ...now, open: false }))} />}
+    {question}
+  </div>;
 }

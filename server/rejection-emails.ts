@@ -3,9 +3,11 @@ import { alias } from "drizzle-orm/pg-core";
 import { recordApplicationStage } from "./application-stage";
 import { lockRecruitingRecord, problem, type ApplicationWorkspace } from "./application-workspace";
 import { getDb } from "./db";
+import { outcomeUnknown } from "./email-outcome";
 import { validEmail } from "./policy";
 import { isUuid } from "./recruiting";
-import { renderRejectionEmail } from "./rejection-email-template";
+import { renderEmail } from "./email-template";
+import { workspaceLogoUrl } from "./workspace-email";
 import { emailConfig, sendRejectionEmail } from "./rejection-provider";
 import { applicationStageHistory, applications, auditEvents, rejectionEmails, user } from "./schema";
 
@@ -95,6 +97,25 @@ export async function prepareRejectionEmail(scope: ApplicationWorkspace, body: R
   return result ?? Response.json(await rejectionState(scope));
 }
 
+/** Someone checked that an email with an unknown outcome did arrive. */
+export async function confirmRejectionEmail(scope: ApplicationWorkspace, id: unknown) {
+  const { application, member } = scope;
+  const { workspaceId } = member;
+  if (typeof id !== "string" || !isUuid(id)) return problem("Email not found.", 404);
+  const refused = await getDb().transaction(async (tx) => {
+    await lockRecruitingRecord(tx, application.id);
+    const identity = and(eq(rejectionEmails.id, id), eq(rejectionEmails.workspaceId, workspaceId), eq(rejectionEmails.applicationId, application.id));
+    const [message] = await tx.select().from(rejectionEmails).where(identity).limit(1);
+    if (!message) return problem("Email not found.", 404);
+    if (message.status === "accepted") return;
+    if (!outcomeUnknown(message)) return problem("This email is not waiting for an answer.", 409);
+    await tx.update(rejectionEmails).set({ status: "accepted", reason: "Confirmed by hand.", updatedAt: new Date() }).where(identity);
+    await tx.insert(auditEvents).values({ workspaceId, actorUserId: member.userId, entityType: "application", entityId: application.id,
+      action: "application.rejection_email_accepted", details: { messageId: id, byHand: true } });
+  });
+  return refused ?? Response.json(await rejectionState(scope));
+}
+
 export async function dispatchRejectionEmail(scope: ApplicationWorkspace, action: "send" | "retry", id: unknown) {
   const { application, member } = scope;
   const { workspaceId } = member;
@@ -107,14 +128,15 @@ export async function dispatchRejectionEmail(scope: ApplicationWorkspace, action
     await lockRecruitingRecord(tx, application.id);
     const [outgoing] = await tx.select().from(rejectionEmails).where(identity).limit(1);
     if (!outgoing) return problem("Email not found.", 404);
-    if (outgoing.status === "accepted" || outgoing.status === "sending") return null;
-    if (outgoing.status !== (action === "retry" ? "failed" : "queued"))
+    const again = action === "retry" && outcomeUnknown(outgoing);
+    if (outgoing.status === "accepted" || outgoing.status === "sending" && !again) return null;
+    if (!again && outgoing.status !== (action === "retry" ? "failed" : "queued"))
       return problem("This email is no longer available for that action.", 409);
     const [current] = await tx.select({ stage: applications.stage }).from(applications)
       .where(and(eq(applications.workspaceId, workspaceId), eq(applications.id, application.id))).limit(1);
     if (current?.stage !== "rejected") return problem("The application was restored before email dispatch.", 409);
     // Freeze the rendered body on the first claim. An earlier text-only attempt keeps its null HTML on retry.
-    const htmlBody = outgoing.attempts === 0 ? renderRejectionEmail(outgoing.subject, outgoing.body) : outgoing.htmlBody;
+    const htmlBody = outgoing.attempts === 0 ? renderEmail({ company: member.workspaceName, logoUrl: workspaceLogoUrl(member.logoUpdatedAt), subject: outgoing.subject, body: outgoing.body }) : outgoing.htmlBody;
     await tx.update(rejectionEmails).set({ status: "sending", reason: null, updatedAt: new Date(),
       sender: config.from, dispatchedBy: member.userId, attempts: outgoing.attempts + 1, htmlBody }).where(identity);
     return { ...outgoing, sender: config.from, htmlBody };

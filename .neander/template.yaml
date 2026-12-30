@@ -9,7 +9,7 @@ description: |
 
   Assign versioned interview scorecards, record agreed interview times with a time zone, and copy details for manual sharing. Recruiters can prepare a rejection for one application and send it using Neander-managed email, or reject without email.
 
-  A separate development sample uses fictional data. Staff invitations and password reset links are shared manually.
+  A separate development sample uses fictional data. Staff invitations and password links go out by Neander-managed email. Without email, an Admin shares the links.
 category: People & HR
 best_for: Small recruiting teams managing applications and interviews
 features:
@@ -21,12 +21,13 @@ features:
   - Versioned interview rubrics, private drafts and submitted scorecards
   - Manual interviews with time zones, rescheduling, cancellation and copyable details
   - Application-specific rejection email with provider status
+  - Company name and logo on the workspace and careers page
   - Admin audit with actor, date filters and pagination
 included:
   - Neander Recruiting recruiting workspace and public careers pages
   - PostgreSQL migrations and session authentication
   - Optional fictional staff, jobs, candidates and sample PDF resumes for development
-  - Manual invitation and reset-link workflow
+  - Invitations and password links by email, or as links to share
   - Interview scorecards and manual scheduling
   - Rejection email preview and Neander-managed delivery
 thumbnail: .neander/screenshots/cover.png
