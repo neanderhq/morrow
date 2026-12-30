@@ -4,12 +4,24 @@ import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react"
 import { ChevronDown, LoaderCircle } from "lucide-react"
 import { Button } from "@/components/ui/button"
 
+/** The logo with a quiet heartbeat. For an app that opens, or a whole page that loads. */
+export function LogoLoader({ mark, label, size = "default" }: { mark: ReactNode; label: string; size?: "default" | "small" }) {
+  return (
+    <span role="status">
+      <span data-heart="" data-size={size} aria-hidden="true">
+        <span data-heart-ring="" /><span data-heart-ring="" />
+        <span data-heart-logo="" data-brand-mark="">{mark}</span>
+      </span>
+      <span className="sr-only">{label}</span>
+    </span>
+  )
+}
+
 // Use the app's compact product mark, without the wordmark.
 export function AppLoader({ mark, label }: { mark: ReactNode; label: string }) {
   return (
-    <div data-app-loader="" role="status" className="grid min-h-dvh place-items-center bg-background">
-      <span aria-hidden="true" data-brand-mark="" data-loader="spin" className="grid size-8 place-items-center">{mark}</span>
-      <span className="sr-only">{label}</span>
+    <div data-app-loader="" data-shown="" className="grid min-h-dvh place-items-center bg-background">
+      <LogoLoader mark={mark} label={label} />
     </div>
   )
 }

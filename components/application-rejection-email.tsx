@@ -1,5 +1,6 @@
 "use client";
 
+import { RecordLoad } from "@/components/page-loads";
 import { LoaderCircle, Mail } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, type FormEvent } from "react";
@@ -70,8 +71,8 @@ export function ApplicationRejectionEmail({ id, name }: { id: string; name: stri
   return <div className="grid min-w-0 gap-4" id="rejection-email">
     <div className="flex flex-wrap items-center justify-between gap-3"><h2 className="text-base font-semibold">Rejection email</h2>
       {data?.configured && data.recipient && !has && <Button type="button" onClick={() => setWriting((now) => ({ key: now.key + 1, open: true }))}><Mail />Write email</Button>}</div>
-    {error && !writing.open && <p role="alert" className="text-sm text-destructive">{error}</p>}
-    {!data && !error && <p role="status" className="text-sm text-muted-foreground">Loading emails…</p>}
+    {data && error && !writing.open && <p role="alert" className="text-sm text-destructive">{error}</p>}
+    {!data && <RecordLoad label="Loading emails…" error={error} busy={busy} again={() => void request()} />}
     {data && !data.configured && <p className="text-sm text-muted-foreground">Email is off, so this app cannot send one. Write to {data.recipient ? <a href={`mailto:${data.recipient}`} className="underline underline-offset-4">{data.recipient}</a> : name} from your own mailbox. You can still move the application to Rejected.</p>}
     {data?.configured && !data.recipient && <p className="text-sm text-muted-foreground">This person left no email address.</p>}
     {data?.configured && data.recipient && !data.messages.length && <p className="text-sm text-muted-foreground">Nothing written yet. Changing the stage to Rejected sends nothing.</p>}

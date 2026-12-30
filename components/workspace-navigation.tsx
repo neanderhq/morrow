@@ -1,10 +1,11 @@
 "use client";
 
-import { LoaderCircle, BriefcaseBusiness, ClipboardList, LayoutDashboard, MailWarning, Settings, Users } from "lucide-react";
+import { BriefcaseBusiness, ClipboardList, LayoutDashboard, MailWarning, Settings, Users } from "lucide-react";
 import { PageEnter } from "./motion";
-import { useEffect, useState, useTransition, type ReactNode } from "react";
+import { PagePart, usePageLoads } from "./page-loads";
+import { useEffect, useState, type ReactNode } from "react";
 import Link from "next/link";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
 
 import { hasUnsaved } from "@/lib/unsaved";
 import { AppShell } from "./app-shell";
@@ -26,9 +27,7 @@ type Props = { userId: string; workspace: string; logo: string | null; role: Sta
 
 export function WorkspaceNavigation({ userId, workspace, logo, role, name: userName, email, emailOff, children }: Props) {
   const pathname = usePathname();
-  const router = useRouter();
-  const [pending, startTransition] = useTransition();
-  const [destination, setDestination] = useState("");
+  const { to, open } = usePageLoads();
   const [signingOut, setSigningOut] = useState(false);
   const current = navigation.find(item => pathname === item.href || pathname.startsWith(item.href + "/")) ?? navigation[0];
   const detail = current.href !== pathname;
@@ -39,8 +38,7 @@ export function WorkspaceNavigation({ userId, workspace, logo, role, name: userN
   const [lists, setLists] = useState<Record<string, string>>({});
   if (!detail && !inSettings && (lists[current.href] ?? "") !== query) setLists({ ...lists, [current.href]: query });
   const list = detail && lists[current.href] ? `${current.href}?${lists[current.href]}` : current.href;
-  function open(href: string) { setDestination(href.split("?")[0]); startTransition(() => router.push(href)); }
-  // Links ask first while typed text is not saved. This runs before any link on the page does its own work.
+  // Links ask first while typed text is not saved. On the window, so this runs before PageLoads follows the link.
   useEffect(() => {
     async function guard(event: MouseEvent) {
       const link = (event.target as Element).closest?.<HTMLAnchorElement>("a[href]");
@@ -48,8 +46,8 @@ export function WorkspaceNavigation({ userId, workspace, logo, role, name: userN
       event.preventDefault(); event.stopPropagation();
       if (await ask({ title: "Leave without saving?", text: "What you typed on this page has not been saved.", action: "Leave", destructive: true })) open(link.pathname + link.search + link.hash);
     }
-    document.addEventListener("click", guard, true);
-    return () => document.removeEventListener("click", guard, true);
+    window.addEventListener("click", guard, true);
+    return () => window.removeEventListener("click", guard, true);
   });
   const crumbs = [
     { label: inSettings ? "Manage" : "Workspace" },
@@ -63,8 +61,7 @@ export function WorkspaceNavigation({ userId, workspace, logo, role, name: userN
     try {
       const response = await fetch("/api/auth/sign-out", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
       if (response.ok) {
-        router.replace("/login");
-        router.refresh();
+        open("/login", { replace: true, fresh: true });
       }
     } finally {
       setSigningOut(false);
@@ -77,11 +74,11 @@ export function WorkspaceNavigation({ userId, workspace, logo, role, name: userN
     groups={[{ caption: "Workspace", items: navigation.slice(0, 4) }]}
     manage={navigation.slice(4)}
     account={{ id: userId, name: userName, email, role: roleLabels[role], signOut, signingOut }}
-    current={pending ? destination : current.href}
+    current={(to && navigation.find(item => to === item.href || to.startsWith(item.href + "/"))?.href) || current.href}
     crumbs={crumbs}
-    headerEnd={pending ? <LoaderCircle role="status" aria-label="Loading page" data-loader="spin" className="size-4 text-muted-foreground" /> : null}
     link={Link}
     onNavigate={(event, href) => {
+      if (event.defaultPrevented) return;
       event.preventDefault();
       open(href);
     }}
@@ -89,6 +86,6 @@ export function WorkspaceNavigation({ userId, workspace, logo, role, name: userN
     {emailOff && pathname !== "/settings/email" && <p role="status" data-email-notice=""><MailWarning aria-hidden="true" /><span><strong>Email is off.</strong> Nobody gets an email from this workspace. <Link href="/settings/email">What to do</Link></span></p>}
     <Toaster />
     {question}
-    <PageEnter page={inSettings ? "/settings" : pathname}><div className="min-w-0">{children}</div></PageEnter>
+    <PageEnter page={inSettings ? "/settings" : pathname}><div className="min-w-0"><PagePart part="page">{children}</PagePart></div></PageEnter>
   </AppShell>;
 }

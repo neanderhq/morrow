@@ -4,6 +4,8 @@ import "@fontsource/inter/600.css";
 import "@fontsource/inter/700.css";
 import "./globals.css";
 import "./motion.css";
+import "./loader.css";
+import { PageLoads } from "@/components/page-loads";
 import { themeScript } from "@/components/theme";
 import "./touch-targets.css";
 import "./family-controls.css";
@@ -23,5 +25,5 @@ export const metadata = {
 };
 export const dynamic = "force-dynamic";
 export default function Layout({ children }: { children: ReactNode }) {
-  return <html lang="en" suppressHydrationWarning><head><script dangerouslySetInnerHTML={{ __html: themeScript }} /></head><body className="min-h-screen bg-background text-foreground">{children}</body></html>;
+  return <html lang="en" suppressHydrationWarning><head><script dangerouslySetInnerHTML={{ __html: themeScript }} /></head><body className="min-h-screen bg-background text-foreground"><PageLoads>{children}</PageLoads></body></html>;
 }
