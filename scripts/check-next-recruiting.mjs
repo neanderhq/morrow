@@ -32,6 +32,44 @@ export async function screen(page, section, name, output) {
   }
 }
 
+export const openTab = (page, name) => page.getByRole('tab', { name, exact: true }).click();
+
+/** Opens a list from the keyboard, takes one choice, and leaves a list for several open. */
+export async function pick(page, field, choice, search = choice) {
+  await field.press('Enter');
+  const query = page.getByRole('combobox', { name: /^Search / });
+  const option = page.getByRole('option', { name: choice });
+  // A long list shows the choice only after a search.
+  await page.getByRole('option').first().waitFor();
+  // A list that has only just opened ignores the first key.
+  await page.waitForTimeout(150);
+  if (await query.count()) {
+    await query.fill(search);
+    await option.first().waitFor();
+    await query.press('Enter');
+  } else {
+    await option.first().press('Enter');
+    await option.first().waitFor({ state: 'hidden' });
+  }
+}
+
+export async function rowAction(page, name, action) {
+  await page.getByRole('button', { name: 'More actions for ' + name, exact: true }).press('Enter');
+  await page.getByRole('menuitem', { name: action, exact: true }).press('Enter');
+}
+
+export const confirm = (page, action) => page.getByRole('alertdialog').getByRole('button', { name: action, exact: true }).press('Enter');
+
+export const told = (page, text) => page.locator('[data-toast]').filter({ hasText: text }).waitFor();
+
+/** Moves the open calendar month by month, as the keyboard does. */
+export async function pickDay(page, field, day) {
+  await field.press('Enter');
+  const target = page.locator(`[data-day="${day}"]`);
+  for (let month = 0; month < 60 && !await target.count(); month++) await page.keyboard.press('PageDown');
+  await target.click();
+}
+
 async function keyFocus(page, locator) {
   for (let count = 0; count < 40; count++) {
     if (await locator.evaluate((element) => element === document.activeElement)) return;
@@ -53,9 +91,12 @@ export async function checkNextRecruiting(browser, admin, origin, password, capt
   const { invitations } = await json(await admin.request.get(origin + '/api/invitations'));
   const invite = invitations.find((item) => item.email === peerEmail);
   assert.ok(invite?.inviteUrl);
-  await json(await admin.request.post(origin + '/api/invitations/accept', {
+  // Accepting signs the new person in, so it happens in a browser of its own.
+  const newcomer = await browser.newContext();
+  await json(await newcomer.request.post(origin + '/api/invitations/accept', {
     headers: options, data: { name: peerName, password, token: new URL(invite.inviteUrl).pathname.split('/').at(-1) },
   }), 201);
+  await newcomer.close();
   const { staff } = await json(await admin.request.get(origin + '/api/staff'));
   const peerId = staff.find((item) => item.email === peerEmail)?.userId;
   assert.ok(peerId);
@@ -94,42 +135,43 @@ export async function checkNextRecruiting(browser, admin, origin, password, capt
 
     const page = await mobileAdmin.newPage();
     await page.goto(appPath);
-    await page.locator('summary').filter({ hasText: 'Scorecards' }).first().click();
+    await openTab(page, 'Scorecards');
     const score = page.locator('#interview-feedback');
-    const criteria = score.getByLabel('Rubric criteria', { exact: true });
+    const criteria = score.getByLabel('What interviewers rate for this job', { exact: true });
     await criteria.fill('Explains a design tradeoff');
-    await score.getByRole('button', { name: 'Save job rubric' }).press('Enter');
+    await score.getByRole('button', { name: 'Save points' }).press('Enter');
     await score.getByRole('alert').getByText(/enter 2–8 distinct criteria/i).waitFor();
     assert.equal(await criteria.inputValue(), 'Explains a design tradeoff');
     await criteria.fill('Explains a design tradeoff\nUses evidence to validate a change');
     await criteria.focus();
-    await keyFocus(page, score.getByRole('button', { name: 'Save job rubric' }));
+    await keyFocus(page, score.getByRole('button', { name: 'Save points' }));
     await page.keyboard.press('Enter');
-    await score.getByText('Job rubric saved.', { exact: true }).waitFor();
-    await score.getByRole('checkbox', {name:'Casey Brooks'}).press('Space');
-    await score.getByRole('checkbox', {name:peerName}).press('Space');
-    await score.getByRole('button', {name:'Assign scorecards'}).press('Enter');
-    await score.getByText('Rubric version 1 · 0 of 2 submitted', {exact:true}).waitFor();
+    await told(page, 'Points saved for this job');
+    await pick(page, score.locator('#scorecard-people'), 'Casey Brooks');
+    await page.getByRole('combobox', { name: /^Search / }).fill(peerName);
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('Escape');
+    await score.getByRole('button', {name:'Ask for scorecards'}).press('Enter');
+    await score.getByText('0 of 2 submitted', {exact:true}).waitFor();
     await screen(page, score, 'scorecard-assignment-phone', capture);
 
     assert.equal((await post(manager,'scorecards',{ action:'assign',interviewerIds:[INTERVIEWER] })).status(), 403);
     assert.equal((await post(admin,'scorecards',{ action:'assign',interviewerIds:['morrow-demo-manager'] })).status(), 400);
     const interviewerPage = await interviewer.newPage();
     await interviewerPage.goto(appPath);
-    await interviewerPage.locator('summary').filter({ hasText: 'Scorecards' }).first().click();
+    await openTab(interviewerPage, 'Scorecards');
     const editor = interviewerPage.locator('#interview-feedback');
     assert.equal(await editor.getByText(peerName, { exact: true }).count(),0);
     await editor.getByRole('button', {name:'Submit scorecard'}).press('Enter');
-    await editor.getByRole('alert').getByText(/rate every criterion/i).waitFor();
-    await editor.getByLabel('Explains a design tradeoff', {exact:true}).selectOption('4');
-    const notes = editor.getByLabel('Written evidence', {exact:true});
+    await editor.getByRole('alert').getByText(/rate every point/i).waitFor();
+    await pick(interviewerPage, editor.getByLabel('Explains a design tradeoff', {exact:true}), /^4/);
+    const notes = editor.getByLabel('What you saw and heard', {exact:true});
     await notes.focus();
     await interviewerPage.keyboard.type('Fictional evidence on design tradeoffs.');
     await keyFocus(interviewerPage, editor.getByRole('button', {name:'Save draft'}));
     await interviewerPage.keyboard.press('Enter');
-    await editor.getByText('Scorecard draft saved.', {exact:true}).waitFor();
+    await told(interviewerPage, 'Draft saved. Only you see it.');
     await interviewerPage.reload();
-    await interviewerPage.locator("summary").filter({ hasText: "Scorecards"}).click();
     await notes.waitFor();
     assert.equal(await notes.inputValue(), 'Fictional evidence on design tradeoffs.');
     const peerState = await json(await get(peer,'scorecards'));
@@ -145,11 +187,12 @@ export async function checkNextRecruiting(browser, admin, origin, password, capt
     const savedDraft = await json(await get(interviewer,'scorecards'));
     const submission = { action:'submit', revision:savedDraft.yourCard.revision, ratings:[4,3], notes:'Fictional evidence on design tradeoffs.', recommendation:'debrief' };
     assert.equal((await post(interviewer,'scorecards',{ ...submission, action:'draft',revision:0 })).status(),409);
-    await editor.getByLabel('Uses evidence to validate a change',{exact:true}).selectOption('3');
-    await editor.getByLabel('Recommendation',{exact:true}).selectOption('debrief');
+    await pick(interviewerPage, editor.getByLabel('Uses evidence to validate a change',{exact:true}), /^3/);
+    await pick(interviewerPage, editor.getByLabel('Recommendation',{exact:true}), 'Discuss at debrief');
     await keyFocus(interviewerPage, editor.getByRole('button',{name:'Submit scorecard'}));
     await interviewerPage.keyboard.press('Enter');
-    await editor.getByText('Scorecard submitted.',{exact:true}).waitFor();
+    await confirm(interviewerPage, 'Submit');
+    await told(interviewerPage, 'Scorecard submitted');
     assert.ok((await json(await post(interviewer,'scorecards',submission))).yourCard.submittedAt);
     assert.equal((await post(interviewer,'scorecards',{...submission,notes:'Different replay'})).status(),409);
     const jobStatus = (action) => admin.request.post(origin + '/api/jobs/' + JOB + '/status', { headers:options, data:{action} });
@@ -161,31 +204,35 @@ export async function checkNextRecruiting(browser, admin, origin, password, capt
     assert.equal((await json(await get(manager,'scorecards'))).cards.find((row)=>row.interviewerId===INTERVIEWER).notes,submission.notes);
 
     await page.reload();
-    await page.locator('summary').filter({ hasText: 'Interviews' }).first().click();
+    await openTab(page, 'Interviews');
     const schedule = page.locator('#manual-interviews');
-    await schedule.getByRole('button',{name:'Schedule interview'}).press('Enter');
-    const form = schedule.getByRole('form',{name:'New interview'});
-    const interviewerField = form.getByLabel('Interviewer',{exact:true});
-    await interviewerField.waitFor();
-    assert.ok(await interviewerField.evaluate((element)=>element===document.activeElement));
+    const book = schedule.getByRole('button',{name:'Book interview'});
+    await book.press('Enter');
+    const form = page.getByRole('dialog',{name:'Book interview'});
+    await form.waitFor();
+    assert.ok(await form.evaluate((element)=>element.contains(document.activeElement)));
     await page.keyboard.press('Escape');
-    await page.waitForFunction(()=>document.activeElement?.textContent?.trim()==='Schedule interview');
-    await schedule.getByRole('button',{name:'Schedule interview'}).press('Enter');
-    await interviewerField.selectOption(INTERVIEWER);
-    await form.getByLabel('Time zone').fill('Asia/Kolkata');
-    await form.getByLabel('Start time').fill('2030-02-12T15:30');
-    await form.getByLabel('End time').fill('2030-02-12T15:00');
-    const location = form.getByLabel('Location or meeting link');
+    await form.waitFor({ state: 'hidden' });
+    await page.waitForFunction(()=>document.activeElement?.textContent?.trim()==='Book interview');
+    await book.press('Enter');
+    const location = form.getByLabel('Place or meeting link');
     await location.fill('Fictional recruiting room');
-    await form.getByRole('button',{name:'Save interview'}).press('Enter');
-    await schedule.getByRole('alert').getByText(/end time must follow/i).waitFor();
+    const saveBooking = form.getByRole('button',{name:'Book interview'});
+    await saveBooking.press('Enter');
+    await form.getByRole('alert').getByText('Choose who holds the interview.').waitFor();
     assert.equal(await location.inputValue(),'Fictional recruiting room');
-    await form.getByLabel('End time').fill('2030-02-12T16:15');
-    await screen(page, schedule, 'interview-editor-phone', capture);
+    await pick(page, form.locator('#booking-interviewer'), 'Casey Brooks');
+    await pickDay(page, form.locator('#booking-day'), '2030-02-12');
+    await pick(page, form.locator('#booking-start'), /15:30/, '15:30');
+    await pick(page, form.locator('#booking-length'), '45 minutes');
+    await pick(page, form.locator('#booking-zone'), /Kolkata/, 'Kolkata');
+    await screen(page, form, 'interview-editor-phone', capture);
     await location.focus();
-    await keyFocus(page, form.getByRole('button',{name:'Save interview'}));
+    await keyFocus(page, saveBooking);
     await page.keyboard.press('Enter');
-    await schedule.getByText('Interview scheduled.',{exact:true}).waitFor();
+    await told(page, 'Interview booked.');
+    const backwards = { action:'schedule',id:randomUUID(),interviewerId:INTERVIEWER,start:'2030-02-13T15:30',end:'2030-02-13T15:00',timeZone:'Asia/Kolkata',location:'Fictional recruiting room' };
+    assert.match((await json(await post(admin,'interviews',backwards),400)).error, /end time must follow/i);
     const booking = (await json(await get(admin,'interviews'))).bookings[0];
     assert.equal(booking.startsAt,'2030-02-12T10:00:00.000Z');
     assert.equal(booking.endsAt,'2030-02-12T10:45:00.000Z');
@@ -198,13 +245,13 @@ export async function checkNextRecruiting(browser, admin, origin, password, capt
     assert.equal(date.bookings[0].startsAt,booking.startsAt);
     assert.equal((await post(admin,'interviews',{...overlap,id:booking.id,action:'reschedule',revision:0})).status(),409);
     await page.reload();
-    await page.locator("summary").filter({ hasText: "Interviews"}).click();
-    await schedule.getByRole('button',{name:'Copy interview details'}).press('Enter');
-    await schedule.getByText('Interview details copied. Share them with the candidate.',{exact:true}).waitFor();
-    assert.match(await page.evaluate(()=>navigator.clipboard.readText()), /America\/New_York \(45 minutes\)/);
-    await schedule.getByRole('button',{name:'Cancel interview',exact:true}).press('Enter');
-    await schedule.getByRole('button',{name:'Confirm cancellation'}).press('Enter');
-    await schedule.getByText('Interview cancelled.',{exact:true}).waitFor();
+    await schedule.getByText('Fictional recruiting room',{exact:true}).or(schedule.getByText('Other room',{exact:true})).first().waitFor();
+    await rowAction(page,'the interview with Casey Brooks','Copy details');
+    await told(page,'Details copied');
+    assert.match(await page.evaluate(()=>navigator.clipboard.readText()), /5:00.*5:45.*America\/New York/);
+    await rowAction(page,'the interview with Casey Brooks','Cancel interview');
+    await confirm(page,'Cancel interview');
+    await told(page,'Interview cancelled');
     await screen(page,schedule,'interview-cancelled-phone',capture);
     await restart();
     assert.equal((await json(await get(admin,'interviews'))).bookings[0].status,'cancelled');
@@ -213,16 +260,18 @@ export async function checkNextRecruiting(browser, admin, origin, password, capt
 
     const desktopPage = await admin.newPage();
     await desktopPage.goto(appPath);
-    for (const summary of await desktopPage.locator('.review-section summary').all()) await summary.click();
-    await desktopPage.locator('#interview-feedback').getByText('Feedback progress',{exact:true}).waitFor();
+    await openTab(desktopPage,'Scorecards');
+    await desktopPage.locator('#interview-feedback').getByRole('heading',{name:'What interviewers say'}).waitFor();
     await screen(desktopPage,desktopPage.locator('#interview-feedback'),'scorecard-progress-desktop',capture);
+    await openTab(desktopPage,'Interviews');
     await desktopPage.locator('#manual-interviews').getByText('Cancelled',{exact:true}).waitFor();
     await screen(desktopPage,desktopPage.locator('#manual-interviews'),'interview-details-desktop',capture);
     const email = await json(await get(admin,'rejection-email'));
     assert.equal(email.configured,false);
     assert.equal((await post(admin,'rejection-email',{action:'prepare',id:randomUUID(),subject:'Fictional',body:'Fictional',stageEventId:email.stageEventId})).status(),409);
     assert.equal((await get(manager,'rejection-email')).status(),403);
-    await desktopPage.locator('#rejection-email').getByText(/rejection email is unconfigured/i).waitFor();
+    await openTab(desktopPage,'Rejection email');
+    await desktopPage.locator('#rejection-email').getByText(/email is off/i).waitFor();
     await desktopPage.close();
     console.log('PASS: Built scorecard rubric snapshot, isolated drafts, roles, replay and job-close recovery; manual time zone, role, replay, clipboard and restart; unconfigured email state; keyboard and 375 px.');
   } finally {

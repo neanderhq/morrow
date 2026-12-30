@@ -100,7 +100,7 @@ export default async function ApplicationDetailPage({ params }: Props) {
             {application.phone && <Detail label="Phone"><a href={`tel:${application.phone.replace(/[^+\d]/g, "")}`} className="hover:underline">{application.phone}</a></Detail>}
             {application.portfolioUrl && <Detail label="Link"><a href={application.portfolioUrl} target="_blank" rel="noopener noreferrer" className="hover:underline">{application.portfolioUrl.replace(/^https?:\/\/(www\.)?/, "")}</a></Detail>}
             <Detail label="Résumé"><a href={resume} className="hover:underline">{application.resumeName || "Download"}</a></Detail>
-            <Detail label="Received"><LocalTime value={application.createdAt} />{repeated && <span className="block text-muted-foreground">Someone applied again with this email on <LocalTime value={repeated.createdAt} day />. The first application stayed.</span>}</Detail>
+            <Detail label="Received"><LocalTime value={application.createdAt} />{repeated && <span className="block text-muted-foreground">The same application came again on <LocalTime value={repeated.createdAt} day />. The first application stayed.</span>}</Detail>
             <Detail label="Candidate"><Link href={`/candidates/${application.candidateId}`} className="hover:underline">All applications</Link></Detail>
           </dl>
         </div>

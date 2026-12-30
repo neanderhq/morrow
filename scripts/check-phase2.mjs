@@ -157,7 +157,7 @@ try {
 
   const invalid = await apply(firstJob, candidateEmails[0], Buffer.from('not a real PDF'));
   assert.equal(invalid.response.status, 400);
-  assert.match(invalid.json.error, /valid PDF or DOCX/i);
+  assert.match(invalid.json.error, /could not open this file/i);
   const empty = await apply(firstJob, candidateEmails[0], Buffer.alloc(0));
   assert.equal(empty.response.status, 400);
   assert.match(empty.json.error, /empty/i);
@@ -212,7 +212,7 @@ try {
 
   const audit = await call('/api/audit', { cookie: admin.cookie });
   assert.equal(audit.response.status, 200);
-  const actions = audit.json.events.filter((event) => jobIds.some(id => event.recordHref === `/jobs#job-${id}`)).map((event) => event.action);
+  const actions = audit.json.events.filter((event) => jobTitles.some(title => event.recordHref === `/jobs?search=${encodeURIComponent(title)}`)).map((event) => event.action);
   for (const action of ['job.created', 'job.edited', 'job.published', 'job.closed', 'job.reopened']) assert.ok(actions.includes(action), `Audit should include ${action}`);
   assert.ok(audit.json.events.some((event) => event.action === 'application.received' && applicationIds.some(id => event.recordHref === `/applications/${id}`)));
   assert.equal((await call('/api/audit', { cookie: recruiter.cookie })).response.status, 403);

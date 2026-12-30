@@ -62,12 +62,15 @@ async function saveApplication(
       if (!currentJob || currentJob.state === "draft") return { ok: false as const, error: "This job is not accepting applications.", status: 404 as const };
       if (currentJob.state === "closed") return { ok: false as const, error: "This job is no longer accepting applications.", status: 410 as const };
       await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${job.workspaceId}), hashtext(${email}))`);
-      const [existing] = await tx.select({ id: applications.id }).from(applications)
+      const sent = { applicantName: fullName, phone: phone || null, portfolioUrl: portfolioUrl || null, coverNote: coverNote || null };
+      const earlier = await tx.select({ id: applications.id, applicantName: applications.applicantName, phone: applications.phone, portfolioUrl: applications.portfolioUrl, coverNote: applications.coverNote,
+        proved: sql<boolean>`${applications.emailConfirmed} is distinct from false`, sameResume: sql<boolean>`${applications.resumeData} is not distinct from ${fileBytes}` }).from(applications)
         .innerJoin(candidates, and(eq(applications.candidateId, candidates.id), eq(applications.workspaceId, candidates.workspaceId)))
         .where(and(eq(applications.workspaceId, job.workspaceId), eq(applications.jobId, jobId),
-          or(eq(applications.applicantEmail, email), and(isNull(applications.applicantEmail), sql`lower(${candidates.email}) = ${email}`)))).limit(1);
+          or(eq(applications.applicantEmail, email), and(isNull(applications.applicantEmail), sql`lower(${candidates.email}) = ${email}`)))).orderBy(applications.createdAt);
+      // An exact copy is a second press. Two confirmed ones are the same person. Everything else is kept, so nobody's application can take another's place.
+      const existing = earlier.find((one) => (one.sameResume && Object.entries(sent).every(([key, value]) => one[key as keyof typeof sent] === value)) || (emailConfirmed && one.proved));
       if (existing) {
-        // The first application stays as it is. The hiring team sees that someone applied again, the applicant does not.
         await tx.insert(auditEvents).values({ workspaceId: job.workspaceId, actorUserId: null, action: "application.repeated", entityType: "application", entityId: existing.id, details: { jobId } });
         return { ok: true as const };
       }
@@ -81,11 +84,8 @@ async function saveApplication(
         workspaceId: job.workspaceId,
         jobId,
         candidateId: savedCandidate.id,
-        applicantName: fullName,
+        ...sent,
         applicantEmail: email,
-        phone: phone || null,
-        portfolioUrl: portfolioUrl || null,
-        coverNote: coverNote || null,
         resumeData: fileBytes,
         resumeName,
         resumeType,

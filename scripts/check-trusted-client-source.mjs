@@ -42,7 +42,7 @@ export async function checkTrustedClientSource(origin, jobId) {
   }
   const statusesFor = await Promise.all(Array.from({ length: SOURCE_APPLICATIONS + 1 }, async (_, index) =>
     (await (await applicant(`${network}::${(index + 1).toString(16)}`))(application(`source-${index}-${randomUUID()}@candidate.test`))).status));
-  assert.deepEqual([201, 429].map((status) => statusesFor.filter((item) => item === status).length), [SOURCE_APPLICATIONS, 1],
+  assert.deepEqual(statusesFor.toSorted(), [...Array(SOURCE_APPLICATIONS).fill(201), 429],
     'Broken forms do not spend the address budget, and concurrent applications cannot exceed it');
   assert.equal((await (await applicant(`198.51.100.${randomInt(1, 255)}`))(application(`source-other-${randomUUID()}@candidate.test`))).status, 201,
     'Another client address keeps its own budget');

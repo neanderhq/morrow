@@ -106,7 +106,7 @@ export function GeneralSettings({ name, logo }: { name: string; logo: string | n
   const router = useRouter();
   return <SettingRows>
     <InlineText id="workspace-name" label="Company name" help="Applicants read it on your careers page and in every email." value={name} maxLength={120} autoComplete="organization" onSave={async (text) => { await send("/api/workspace", "PATCH", { name: text }); router.refresh(); }} />
-    <PictureSetting id="logo" label="Logo" help="Shown wherever your company is named, also on the careers page and in emails." picture={logo} letter={name}
+    <PictureSetting id="logo" label="Logo" help="Shown wherever your company is named, also on the careers page and in emails. A picture of up to 20 MB." picture={logo} letter={name}
       onSave={async (file) => { await (file ? send("/api/workspace/logo", "PUT", file) : send("/api/workspace/logo", "DELETE")); router.refresh(); }} />
   </SettingRows>;
 }

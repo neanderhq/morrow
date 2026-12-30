@@ -15,8 +15,8 @@ async function checkStartup() {
     await database.connect();
     // Verify the application's migrated schema without reading records.
     await database.query(`
-      SELECT job.id, rejection_email.html_body
-      FROM job, rejection_email
+      SELECT job.id, rejection_email.html_body, application.email_confirmed, workspace.logo, staff_invitation.email_status
+      FROM job, rejection_email, application, workspace, staff_invitation
       LIMIT 0
     `);
   } finally {

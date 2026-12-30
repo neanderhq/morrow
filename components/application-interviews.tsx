@@ -30,6 +30,8 @@ const clock = (time: string) => new Intl.DateTimeFormat("en", { timeStyle: "shor
 const length = (minutes: number) => minutes < 60 ? `${minutes} minutes` : minutes % 60 ? `${Math.floor(minutes / 60)} h ${minutes % 60} min` : minutes === 60 ? "1 hour" : `${minutes / 60} hours`;
 const quarterHours = Array.from({ length: 96 }, (_, index) => `${two(Math.floor(index / 4))}:${two(index % 4 * 15)}`);
 const lengths = [15, 30, 45, 60, 75, 90, 120, 180, 240];
+// Browsers list some cities under an older name only. People can search for either.
+const renamed: Record<string, string> = { "Asia/Calcutta": "Kolkata", "Asia/Katmandu": "Kathmandu", "Asia/Rangoon": "Yangon", "Asia/Saigon": "Ho Chi Minh City", "Europe/Kiev": "Kyiv" };
 const zoneName = (zone: string) => zone.replaceAll("_", " ");
 const done: Record<string, string> = { "interview.scheduled": "Booked", "interview.rescheduled": "Moved", "interview.cancelled": "Cancelled" };
 
@@ -51,7 +53,7 @@ function InterviewDrawer({ booking, open, people, busy, error, save, close }: {
   const [start] = useState(() => draftOf(booking)), [draft, setDraft] = useState(start), [missing, setMissing] = useState("");
   const dirty = open && JSON.stringify(draft) !== JSON.stringify(start);
   useUnsaved(dirty);
-  const zones = useMemo(() => [...new Set(["UTC", draft.timeZone, ...Intl.supportedValuesOf("timeZone")])].map((value) => ({ value, label: zoneName(value) })), [draft.timeZone]);
+  const zones = useMemo(() => [...new Set(["UTC", draft.timeZone, ...Intl.supportedValuesOf("timeZone")])].map((value) => ({ value, label: zoneName(value), detail: renamed[value] })), [draft.timeZone]);
   const set = (change: Partial<Draft>) => { setMissing(""); setDraft((now) => ({ ...now, ...change })); };
   async function submit(event: FormEvent) {
     event.preventDefault();

@@ -13,7 +13,7 @@ Local PostgreSQL Compose is distinct from managed Neon provisioning.
 
 Server services authorize active membership and workspace/job access on each
 private request. Cookie mutations check Origin. Invitations and password-reset
-links are shared manually. Candidate rejection can be dispatched with Neander-managed SES. See
+links are emailed with Neander-managed SES, or shared by an Admin when email is off. Candidate rejection can be dispatched with Neander-managed SES. See
 [limitations](../limitations.md) for the delivered Phase 1 scope and recovery,
 submission-abuse and data-lifecycle boundaries.
 

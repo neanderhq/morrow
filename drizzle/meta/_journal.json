@@ -78,6 +78,13 @@
       "when": 1798599279591,
       "tag": "0010_workspace_logo_invitation_email",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1798611554019,
+      "tag": "0011_application_repeat_unconfirmed",
+      "breakpoints": true
     }
   ]
 }

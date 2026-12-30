@@ -133,7 +133,9 @@ try {
   const secondDetail = await call(`/api/applications/${secondId}`, { cookie: admin.cookie });
   const candidateId = firstDetail.json.application.candidateId;
   assert.equal(firstDetail.response.status, 200);
-  assert.equal(secondDetail.json.application.candidateId, candidateId);
+  assert.notEqual(secondDetail.json.application.candidateId, candidateId, 'An unconfirmed address starts its own candidate');
+  // One person with two applications, as confirmed addresses have. The access checks below need it.
+  await database.query('UPDATE application SET candidate_id = $1 WHERE id = $2', [candidateId, secondId]);
 
   const initialHistory = firstDetail.json.stageHistory;
   assert.equal(initialHistory.length, 1);
@@ -213,7 +215,7 @@ try {
   const resetLink = await call(`/api/staff/${recruiterMembership.id}/reset-link`, { method: 'POST', cookie: admin.cookie });
   assert.equal(resetLink.response.status, 200, JSON.stringify(resetLink.json));
   const resetAudit = await call(`/api/audit?action=staff.reset_link_created&userId=${adminProfile.json.id}`, { cookie: admin.cookie });
-  assert.equal(resetAudit.json.events.some((event) => event.action === 'staff.reset_link_created' && event.recordHref === `/staff#staff-${recruiterMembership.id}`), true);
+  assert.equal(resetAudit.json.events.some((event) => event.action === 'staff.reset_link_created' && event.recordHref === `/settings/people#staff-${recruiterMembership.id}`), true);
   assert.equal((await call('/api/audit')).response.status, 401);
   assert.equal((await call('/api/audit', { cookie: recruiter.cookie })).response.status, 403);
   const crossOriginReset = await fetch(new URL('/api/auth/reset-password', origin), {
@@ -227,7 +229,10 @@ try {
   assert.equal(new URL(loggedOutAuditPage.headers.get('location'), origin).pathname, '/login');
   const recruiterAuditPage = await fetch(new URL('/audit', origin), { headers: { cookie: recruiter.cookie }, redirect: 'manual' });
   assert.equal(recruiterAuditPage.status, 307);
-  assert.equal(new URL(recruiterAuditPage.headers.get('location'), origin).pathname, '/dashboard');
+  assert.equal(new URL(recruiterAuditPage.headers.get('location'), origin).pathname, '/settings/audit');
+  const recruiterActivity = await fetch(new URL('/settings/audit', origin), { headers: { cookie: recruiter.cookie }, redirect: 'manual' });
+  assert.equal(recruiterActivity.status, 307);
+  assert.equal(new URL(recruiterActivity.headers.get('location'), origin).pathname, '/settings/profile');
   const loggedOutApplicationPage = await fetch(new URL(`/applications/${privateId}`, origin), { redirect: 'manual' });
   assert.equal(loggedOutApplicationPage.status, 307);
   assert.equal(new URL(loggedOutApplicationPage.headers.get('location'), origin).pathname, '/login');

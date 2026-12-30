@@ -91,7 +91,7 @@ function applyRoute(secret: string) {
   return { saved, applicant };
 }
 
-test("people behind one address can all apply, and a flood from there is stopped", async () => {
+test("people behind one address can all apply, and the shared limit then applies", async () => {
   const { saved, applicant } = applyRoute("source-budget-test");
   await withTrustedHeader(HEADER, async () => {
     for (let index = 0; index < 40; index += 1) assert.equal((await applicant("2001:db8:7:7::1")()).status, 400);

@@ -11,7 +11,7 @@ import { chromium } from 'playwright';
 import pg from 'pg';
 import { makePdf, makeDocx } from './fixtures/resume.mjs';
 import { checkBrowserJourneys } from './check-browser-journeys.mjs';
-import { checkNextRecruiting, signIn } from './check-next-recruiting.mjs';
+import { checkNextRecruiting, json, openTab, signIn } from './check-next-recruiting.mjs';
 import { checkRejectionDelivery } from './check-rejection-delivery.mjs';
 import { fixturePort, fixtureSettings, openEmailFixture } from './fixtures/email.mjs';
 
@@ -63,7 +63,6 @@ async function main() {
     await exec('docker', ['run', '--detach', '--name', containerName, ...mounts, ...network, image], { timeout: 60000 });
     names.push(containerName); await ready(url);
   }
-  async function json(response, status = 200) { assert.equal(response.status(), status, await response.text()); return response.json(); }
   try {
     emulator = await startAuthEmulator();
     await db.connect(); connected = true;
@@ -112,7 +111,9 @@ async function main() {
         [randomUUID(), 'reset-password:' + token, legacyAccount, new Date(Date.now() + (index === 0 ? -60_000 : 60_000)).toISOString()]);
     }
     const resetPayload = { newPassword: 'FictionalManagedReset-2177!!' };
-    const attemptReset = (token) => context.request.post(origin.origin + '/api/auth/reset-password', {
+    // A new password signs that person in, so it happens in a browser of its own.
+    const resetClient = await browser.newContext();
+    const attemptReset = (token) => resetClient.request.post(origin.origin + '/api/auth/reset-password', {
       headers: { origin: origin.origin }, data: { ...resetPayload, token },
     });
     assert.equal((await attemptReset(legacyTokens[0])).status(), 400);
@@ -124,7 +125,7 @@ async function main() {
     const legacyResets = await Promise.all([attemptReset(legacyTokens[1]), attemptReset(legacyTokens[1])]);
     assert.deepEqual(legacyResets.map((response) => response.status()).sort(), [200, 400]);
     assert.equal((await emulator.auth.getUser(legacyAccount)).email, legacyEmail);
-    const loginAfterReset = async (secret) => context.request.post(origin.origin + '/api/auth/sign-in/email', {
+    const loginAfterReset = async (secret) => resetClient.request.post(origin.origin + '/api/auth/sign-in/email', {
       headers: { origin: origin.origin, 'x-forwarded-for': '2001:db8:' + randomUUID().slice(0, 4) + ':1777::1' },
       data: { email: legacyEmail, password: secret },
     });
@@ -134,7 +135,7 @@ async function main() {
       headers: { origin: origin.origin, 'x-forwarded-for': '2001:db8:' + randomUUID().slice(0, 4) + ':1788::1' },
       data: { email: legacyEmail, password: resetPayload.newPassword },
     }));
-    await resetContext.close();
+    await resetContext.close(); await resetClient.close();
     // Put the fixture password back for the remaining seeded role regressions.
     await emulator.auth.updateUser(legacyAccount, { password });
     console.log('PASS: Unexpired legacy reset token, expiry, one-time claim and native password update.');
@@ -146,6 +147,7 @@ async function main() {
     if (capture) await page.screenshot({ path: join(capture, 'screenshots/jobs.png') });
     await page.goto(`${origin.origin}/applications/${APPLICATION}`);
     await page.getByRole('heading', { name: 'Alex Rivera', exact: true }).waitFor();
+    await openTab(page, 'Notes');
     await page.getByText('Sample review note: discuss this fictional candidate at the next hiring sync.', { exact: true }).waitFor();
     if (capture) await page.screenshot({ path: join(capture, 'screenshots/application.png') });
     const anonymous = await browser.newContext(), publicPage = await anonymous.newPage();
@@ -288,7 +290,7 @@ function applicationFields(email) {
   return { fullName: 'Fictional Upload Candidate', email, resume: { name: 'sample.pdf', mimeType: 'application/pdf', buffer: makePdf() } };
 }
 
-/** Nobody proves an address any more, so an application with a known one must leave that person alone. */
+/** An application with a known address is its own record, and the answer is always the same. */
 async function checkUnprovedAddresses(browser, origin, db) {
   const stranger = await browser.newContext(), headers = { origin }, existing = 'alex@candidate.test';
   const post = (email) => stranger.request.post(`${origin}/api/careers/${OTHER_JOB}/applications`, { headers, multipart: applicationFields(email) });
@@ -302,6 +304,11 @@ async function checkUnprovedAddresses(browser, origin, db) {
     const after = await people();
     assert.deepEqual(after.slice(0, before.length), before, 'The known person is unchanged');
     assert.ok(after.length - before.length <= 1);
+    const own = `kept-${randomUUID()}@candidate.test`, saved = async () => (await db.query('SELECT applicant_name FROM application WHERE applicant_email = $1 ORDER BY created_at', [own])).rows.map((row) => row.applicant_name);
+    await json(await post(own), 201);
+    const different = { ...applicationFields(own), fullName: 'Another Fictional Applicant' };
+    assert.deepEqual(await json(await stranger.request.post(`${origin}/api/careers/${OTHER_JOB}/applications`, { headers, multipart: different }), 201), answers[0]);
+    assert.deepEqual(await saved(), ['Fictional Upload Candidate', 'Another Fictional Applicant'], 'A different application with the same address is kept as well');
   } finally {
     await stranger.close();
   }

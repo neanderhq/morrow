@@ -11,7 +11,7 @@ import {
   pgTable,
   text,
   timestamp,
-  unique,
+  unique, uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
 import { user } from "./auth-schema";
@@ -144,7 +144,8 @@ export const applications = pgTable("application", {
   updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
 }, (table) => [
   unique("application_workspace_id_unique").on(table.workspaceId, table.id),
-  unique("application_workspace_job_email_unique").on(table.workspaceId, table.jobId, table.applicantEmail),
+  // Only a confirmed address (or an older one, which had a code) is limited to one application per job.
+  uniqueIndex("application_workspace_job_confirmed_email_unique").on(table.workspaceId, table.jobId, table.applicantEmail).where(sql`${table.emailConfirmed} is distinct from false`),
   foreignKey({ name: "application_job_workspace_fk", columns: [table.workspaceId, table.jobId], foreignColumns: [jobs.workspaceId, jobs.id] }),
   foreignKey({ name: "application_candidate_workspace_fk", columns: [table.workspaceId, table.candidateId], foreignColumns: [candidates.workspaceId, candidates.id] }),
   check("application_stage_check", sql`${table.stage} in ('applied', 'screening', 'interview', 'offer', 'hired', 'rejected')`),

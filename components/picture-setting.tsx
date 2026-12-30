@@ -1,9 +1,10 @@
 import { useRef, useState } from "react"
-import { ImageUp } from "lucide-react"
-import { Button } from "@/components/ui/button"
+import { Camera, LoaderCircle } from "lucide-react"
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
 import { SettingRow } from "./setting-row"
 
-// The company's logo or a person's photo, as one row of the settings: upload, replace, remove. It is saved at once.
+// The company's logo or a person's photo, as one row of the settings. The picture itself is the button. It is saved at once.
 // The picture is opened here and saved as a fresh, small copy, so nothing else that was in the file is kept.
 async function readPicture(file: File, photo: boolean, limit: number): Promise<Blob> {
   if (file.size > 20 * 1024 * 1024) throw new Error("Choose a picture of up to 20 MB.")
@@ -42,18 +43,36 @@ export function PictureSetting({ id, label, help, picture, letter, photo = false
     setBusy(false)
     button.current?.focus()
   }
+  const words = `${picture ? "Change" : "Add"} ${label.toLowerCase()}`
+  const choose = () => { if (!busy) input.current?.click() }
   return (
     <SettingRow id={id} label={label} help={help} error={problem} status={status}>
       <input ref={input} type="file" accept="image/*" hidden
         onChange={event => { const file = event.target.files?.[0]; event.target.value = ""; if (file) void save(file) }} />
       <div data-picture-setting="">
-        <span data-picture={photo ? "photo" : "logo"}>
-          {picture ? <img src={picture} alt={`${label} now`} /> : <span aria-hidden="true">{letter.trim().slice(0, 1).toUpperCase()}</span>}
-        </span>
-        <Button ref={button} data-action="secondary" type="button" variant="outline" aria-disabled={busy} aria-describedby={`${id}-help`} onClick={() => { if (!busy) input.current?.click() }}>
-          <ImageUp aria-hidden="true" />{picture ? "Choose another" : `Upload ${label.toLowerCase()}`}
-        </Button>
-        {picture && <Button type="button" variant="ghost" aria-disabled={busy} onClick={() => { if (!busy) void save(null) }}>Remove {label.toLowerCase()}</Button>}
+        <DropdownMenu modal={false}>
+          <TooltipProvider delayDuration={300}><Tooltip>
+            <TooltipTrigger asChild><DropdownMenuTrigger asChild>
+              {/* Without a picture there is nothing to choose between, so the press goes straight to the files. */}
+              <button ref={button} type="button" data-picture-button={photo ? "photo" : "logo"} aria-label={words} aria-describedby={`${id}-help`} aria-busy={busy || undefined} aria-disabled={busy || undefined}
+                aria-haspopup={picture ? "menu" : undefined}
+                onPointerDown={event => { if (busy || !picture) event.preventDefault() }}
+                onKeyDown={event => { if ((busy || !picture) && ["Enter", " ", "ArrowDown"].includes(event.key)) { event.preventDefault(); if (event.key !== "ArrowDown") choose() } }}
+                onClick={() => { if (!picture) choose() }}>
+                <span data-picture={photo ? "photo" : "logo"}>
+                  {picture ? <img src={picture} alt="" /> : <span aria-hidden="true">{letter.trim().slice(0, 1).toUpperCase()}</span>}
+                </span>
+                <span data-picture-layer="" aria-hidden="true">{busy ? <LoaderCircle className="animate-spin" /> : <Camera />}</span>
+                <span data-picture-badge="" aria-hidden="true"><Camera /></span>
+              </button>
+            </DropdownMenuTrigger></TooltipTrigger>
+            <TooltipContent sideOffset={6}>{words}</TooltipContent>
+          </Tooltip></TooltipProvider>
+          <DropdownMenuContent align="end">
+            <DropdownMenuItem onSelect={choose}>Choose another</DropdownMenuItem>
+            <DropdownMenuItem variant="destructive" onSelect={() => { if (!busy) void save(null) }}>Remove {label.toLowerCase()}</DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
       </div>
     </SettingRow>
   )

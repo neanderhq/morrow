@@ -82,37 +82,13 @@ function applicationForm(email) {
   return form;
 }
 
-async function requestApplicationCode(path, cookie, body) {
-  const response = await app(path, 202, { method: 'POST', cookie, body });
-  assert.deepEqual(await response.json(), { verificationRequired: true });
-}
-
-async function applicationCode(address, token, seen = new Set()) {
-  const deadline = Date.now() + 150_000;
-  while (Date.now() < deadline) {
-    const message = (await mailbox('/messages', token))['hydra:member'].find(item =>
-      item.subject === 'Verify your application email' && !seen.has(item.id));
-    if (message) {
-      const delivered = await mailbox(`/messages/${encodeURIComponent(message.id)}`, token);
-      assert.ok(delivered.to.some(item => item.address === address), 'Verification mail reached the intended disposable inbox');
-      const code = /Enter this code in your application form: (\d{13}\.[A-Za-z0-9_-]{22})/.exec(delivered.text ?? '')?.[1];
-      assert.ok(code, 'The external inbox received an application verification code');
-      return { id: message.id, code };
-    }
-    await pause(3_000);
-  }
-  throw new Error('Morrow did not deliver application verification to the disposable inbox');
-}
-
-async function checkSharedNetworkApplicant(path, clients) {
-  const { address, token } = secondApplicant;
-  // Both recipients use the same runner and published origin.
-  const cookie = await newApplicationClient(clients);
-  const form = applicationForm(address);
-  await requestApplicationCode(path, cookie, form);
-  form.set('verificationCode', (await applicationCode(address, token)).code);
-  const submitted = await app(path, 201, { method: 'POST', cookie, body: form });
-  assert.ok((await submitted.json()).applicationId, 'An unrelated applicant on the shared network can submit');
+/** The public answer never names the application, so it is looked up as staff. */
+async function submitApplication(jobId, cookie, email, session) {
+  const response = await app(`/api/careers/${jobId}/applications`, 201, { method: 'POST', cookie, body: applicationForm(email) });
+  assert.deepEqual(await response.json(), { received: true });
+  const { applications } = await (await app(`/api/applications?job=${jobId}&search=${encodeURIComponent(email)}`, 200, { cookie: session })).json();
+  assert.equal(applications.length, 1, 'One application per address and job is stored');
+  return applications[0].id;
 }
 
 const ready = await app('/ready');
@@ -135,7 +111,6 @@ assert.equal(currentUser.role, 'admin');
 assert.ok(currentUser.id);
 
 let applicationId;
-let verificationMessageId;
 let messageId;
 try {
   const { job: opening } = await (await app('/api/jobs', 201, {
@@ -150,33 +125,22 @@ try {
   await app(`/api/jobs/${opening.id}/status`, 200, { method: 'POST', cookie: session, body: { action: 'publish' } });
   const { jobs } = await (await app('/api/jobs', 200, { cookie: session })).json();
   assert.ok(jobs.some(job => job.id === opening.id && job.state === 'published'));
-  const applicationPath = `/api/careers/${opening.id}/applications`;
   const clients = new Set();
   const applicant = await newApplicationClient(clients);
-  const form = applicationForm(firstApplicant.address);
-  const previousMail = new Set((await mailbox('/messages', firstApplicant.token))['hydra:member'].map(message => message.id));
-  await requestApplicationCode(applicationPath, applicant, form);
+  applicationId = await submitApplication(opening.id, applicant, firstApplicant.address, session);
   for (let accepted = 1; accepted < 5; accepted++) {
-    await requestApplicationCode(applicationPath, await newApplicationClient(clients), form);
+    assert.equal(await submitApplication(opening.id, applicant, firstApplicant.address, session), applicationId, 'The first application stays');
   }
-  const limited = await app(applicationPath, 429, {
-    method: 'POST', cookie: await newApplicationClient(clients), body: form,
+  const limited = await app(`/api/careers/${opening.id}/applications`, 429, {
+    method: 'POST', cookie: applicant, body: applicationForm(firstApplicant.address),
   });
   const retryAfter = Number(limited.headers.get('Retry-After'));
-  assert.ok(Number.isInteger(retryAfter) && retryAfter > 0 && retryAfter <= 600, 'Recipient throttle provides a retry interval within its ten-minute window');
-  console.log('PASS: The sixth application verification request for one recipient returns 429 across distinct client sessions.');
+  assert.ok(Number.isInteger(retryAfter) && retryAfter > 0 && retryAfter <= 600, 'The applicant limit provides a retry interval within its ten-minute window');
+  console.log('PASS: Repeated applications keep the first one, and the sixth quick one from a browser returns 429.');
 
-  await checkSharedNetworkApplicant(applicationPath, clients);
-  console.log('PASS: A different recipient on the same runner network receives verification and submits an application with HTTP 201.');
-
-  const verification = await applicationCode(firstApplicant.address, firstApplicant.token, previousMail);
-  verificationMessageId = verification.id;
-  form.set('verificationCode', verification.code);
-  const posted = await app(applicationPath, 201, {
-    method: 'POST', cookie: applicant, body: form,
-  });
-  ({ applicationId } = await posted.json());
-  assert.ok(applicationId);
+  const other = await submitApplication(opening.id, await newApplicationClient(clients), secondApplicant.address, session);
+  assert.notEqual(other, applicationId);
+  console.log('PASS: A different applicant on the same runner network applies with HTTP 201.');
 
   const path = `/api/applications/${applicationId}/rejection-email`;
   const draft = await (await app(path, 200, { cookie: session })).json();
@@ -213,7 +177,7 @@ try {
 await writeFile(process.argv[2], JSON.stringify({
   auth: { status: 'passed', reference: `user:${currentUser.id}` },
   database: { status: 'passed', reference: `application:${applicationId}` },
-  email: { status: 'passed', reference: `message:${verificationMessageId}` },
+  email: { status: 'passed', reference: `message:${messageId}` },
 }));
 
 function makePdf() {

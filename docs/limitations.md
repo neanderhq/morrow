@@ -1,7 +1,7 @@
 # Delivered scope and known limitations
 
 Morrow implements accepted recruiting **Phase 1**: a shared workspace, four staff
-roles, sessions/manual invitation and reset flows, jobs/public careers,
+roles, sessions, invitation and reset flows, jobs/public careers,
 applications with private PDF/DOCX resumes, candidates, per-application stages and
 notes, search/filters and actor/time audit. Historical guides call its delivered
 increments Stages 1–4; these are not later product phases. Placeholder schema
@@ -15,13 +15,13 @@ Google or Microsoft calendar integrations remain outside scope.
 
 ## Accounts and recovery
 
-Invitation and password-reset delivery is **manual**. An Admin copies a one-time
-link and shares it privately; no email is sent. Never put bearer links or tokens
-in public issues, screenshots or logs.
+With the Neander-managed email binding, invitations and password links are sent by
+email. Without it, an Admin copies a one-time link and shares it privately. Never
+put bearer links or tokens in public issues, screenshots or logs.
 
-If a signed-out sole Admin forgets their password, there is no self-service
-recovery flow. Authorized support/database intervention is required. Delivery
-included a proposed database-recovery procedure, but it has **not been
+Without email, a signed-out sole Admin who forgets their password has no
+self-service recovery flow. Authorized support/database intervention is required.
+Delivery included a proposed database-recovery procedure, but it has **not been
 independently executed or verified**. This repository does not run that procedure.
 Have an operational recovery plan before real use; template seeding is not a
 password-recovery mechanism.
@@ -30,21 +30,19 @@ password-recovery mechanism.
 
 Anyone can apply without proving their email address. Staff see "Not confirmed"
 beside such an address. An application with a known address never joins or changes
-the person already there; staff see that both may be the same person. A second
-application for the same job keeps the first one, gets the same public answer, and
-is noted for staff. Because of that, a stranger who applies first with somebody
-else's address keeps the place until staff notice.
+the person already there; staff see that both may be the same person. An exact
+copy for the same job is kept once and noted for staff. Any other application is
+kept as its own record. The public answer is always the same.
 
 Each signed browser identity can make ten attempts and five applications per
-minute, and five applications per ten minutes. A browser identity is free to
-request. When Neander supplies the optional trusted client IP binding
-(`TRUSTED_CLIENT_IP_HEADER`), everyone behind one client address therefore shares
-thirty applications and ninety uploads per ten minutes. IPv6 addresses count per
-/64. Without the binding all applicants share 150 applications and 450 uploads
-per ten minutes, so a flood can make others wait but cannot fill the database
-without limit. Uploads count before the file is read. A résumé is stored only
-together with its application, so a broken or abandoned upload leaves nothing
-behind. Morrow never reads `X-Forwarded-For` for application limits.
+minute, and five applications per ten minutes. When Neander supplies the
+optional trusted client IP binding (`TRUSTED_CLIENT_IP_HEADER`), everyone behind
+one client address also shares thirty applications and ninety uploads per ten
+minutes. IPv6 addresses count per /64. Without the binding all applicants share
+150 applications and 450 uploads per ten minutes. Uploads count before the file
+is read. A résumé is stored only together with its application, so a broken or
+abandoned upload leaves nothing behind. Morrow never reads `X-Forwarded-For` for
+application limits.
 
 Neander fills the binding for cloud Preview when it can confirm the preview's
 allocation at launch; a Preview launched after that check failed or timed out

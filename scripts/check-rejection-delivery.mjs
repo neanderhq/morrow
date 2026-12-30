@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { json, screen, signIn } from './check-next-recruiting.mjs';
+import { confirm, json, openTab, screen, signIn } from './check-next-recruiting.mjs';
 import { fixtureSender } from './fixtures/email.mjs';
 
 const APPLICATION = 'd1000000-0000-4000-8000-000000000001';
@@ -57,8 +57,8 @@ async function checkEmailAlternatives(browser, payload, subject, body, capture) 
 }
 
 export async function openRejectionPreview(section) {
-  await section.getByRole('button', { name: 'Prepare rejection email' }).press('Enter');
-  const preview = section.getByRole('form', { name: 'Rejection email preview' });
+  await section.getByRole('button', { name: 'Write email' }).press('Enter');
+  const preview = section.page().getByRole('dialog', { name: 'Write rejection email' });
   await preview.getByLabel('Subject', { exact: true }).waitFor();
   return preview;
 }
@@ -79,24 +79,24 @@ export async function checkRejectionDelivery(browser, origin, password, capture,
   try {
     const page = await admin.newPage();
     await page.goto(origin + '/applications/' + APPLICATION);
-    await page.locator('summary').filter({ hasText: 'Rejection email' }).click();
+    await openTab(page, 'Rejection email');
     const email = page.locator('#rejection-email');
     const preview = await openRejectionPreview(email);
     const subjectField = preview.getByLabel('Subject',{exact:true});
-    await page.waitForFunction(()=>document.activeElement?.id==='rejection-subject');
+    assert.ok(await preview.evaluate((node)=>node.contains(document.activeElement)));
     await page.keyboard.press('Escape');
-    await page.waitForFunction(()=>document.activeElement?.textContent?.trim()==='Prepare rejection email');
+    await page.waitForFunction(()=>document.activeElement?.textContent?.trim()==='Write email');
     await openRejectionPreview(email);
     await preview.getByText('alex@candidate.test',{exact:false}).waitFor();
     await subjectField.fill(fixtureSubject);
     const message = preview.getByLabel('Message',{exact:true});
     await message.fill(fixtureBody);
-    await screen(page,email,'rejection-preview-phone',capture);
+    await screen(page,preview,'rejection-preview-phone',capture);
     await message.focus();
     await page.keyboard.press('Tab');
-    assert.ok(await preview.getByRole('button',{name:'Reject and prepare email'}).evaluate((node)=>node===document.activeElement));
+    assert.ok(await preview.getByRole('button',{name:'Reject and save email'}).evaluate((node)=>node===document.activeElement));
     await page.keyboard.press('Enter');
-    await email.getByText('Ready to send',{exact:true}).waitFor();
+    await email.getByText('Not sent yet',{exact:true}).waitFor();
     const queued = (await read(APPLICATION)).messages[0];
     assert.equal(queued.status,'queued');
     assert.equal(queued.recipient,'alex@candidate.test');
@@ -105,9 +105,9 @@ export async function checkRejectionDelivery(browser, origin, password, capture,
     assert.equal((await read(SIBLING)).messages.length,0);
     assert.equal((await post(APPLICATION,{action:'send',id:queued.id},restricted)).status(),403);
     await page.reload();
-    await page.locator('summary').filter({ hasText: 'Rejection email' }).click();
     await email.getByRole('button',{name:'Send email',exact:true}).press('Enter');
-    await email.getByText('Accepted by provider',{exact:true}).waitFor();
+    await confirm(page,'Send');
+    await email.getByText('Sent',{exact:true}).waitFor();
     assert.equal((await json(await post(APPLICATION,{action:'send',id:queued.id},recruiter))).messages[0].status,'accepted');
     let attempts = await providerAttempts();
     assert.equal(attempts.length,1);
@@ -117,8 +117,8 @@ export async function checkRejectionDelivery(browser, origin, password, capture,
     await screen(page,email,'rejection-accepted-phone',capture);
     const desktopPage = await desktop.newPage();
     await desktopPage.goto(origin + '/applications/' + APPLICATION);
-    await desktopPage.locator('summary').filter({ hasText: 'Rejection email' }).click();
-    await desktopPage.locator('#rejection-email').getByText('Accepted by provider',{exact:true}).waitFor();
+    await openTab(desktopPage, 'Rejection email');
+    await desktopPage.locator('#rejection-email').getByText('Sent',{exact:true}).waitFor();
     await screen(desktopPage,desktopPage.locator('#rejection-email'),'rejection-accepted-desktop',capture);
 
     const toCancel = await draft(CANCEL,'Fixture revoke before dispatch');
@@ -150,18 +150,22 @@ export async function checkRejectionDelivery(browser, origin, password, capture,
     const unknown = await draft(UNKNOWN,'Fixture uncertain outcome');
     await json(await post(UNKNOWN,unknown));
     assert.equal((await json(await post(UNKNOWN,{action:'send',id:unknown.id}))).messages[0].status,'unknown');
-    assert.equal((await post(UNKNOWN,{action:'retry',id:unknown.id})).status(),409);
-    assert.equal((await providerAttempts()).length,4);
+    assert.equal((await post(UNKNOWN,{action:'send',id:unknown.id})).status(),409);
+    assert.equal((await json(await post(UNKNOWN,{action:'retry',id:unknown.id}))).messages[0].status,'unknown');
+    attempts = await providerAttempts();
+    assert.equal(attempts.length,5);
+    assert.equal(attempts[3].key,attempts[4].key);
     await restart();
     assert.equal((await read(APPLICATION)).messages[0].status,'accepted');
     assert.equal((await read(CANCEL)).messages[0].status,'cancelled');
     assert.equal((await read(UNKNOWN)).messages[0].status,'unknown');
     assert.equal((await post(UNKNOWN,{action:'send',id:unknown.id})).status(),409);
-    assert.equal((await post(UNKNOWN,{action:'retry',id:unknown.id})).status(),409);
+    assert.equal((await post(UNKNOWN,{action:'confirm',id:unknown.id},restricted)).status(),403);
+    assert.equal((await json(await post(UNKNOWN,{action:'confirm',id:unknown.id}))).messages[0].status,'accepted');
     await json(await stage(SIBLING,'rejected'));
     assert.equal((await read(SIBLING)).messages.length,0);
     await json(await stage(SIBLING,'applied'));
-    console.log('PASS: Built rejection email with controlled receiver, fixed recipient, provider acceptance, definite failure and retry, uncertainty, replay, restore-before-dispatch, restart and phone keyboard.');
+    console.log('PASS: Built rejection email with controlled receiver, fixed recipient, provider acceptance, definite failure and retry, uncertain outcome sent again or confirmed by hand, replay, restore-before-dispatch, restart and phone keyboard.');
   } finally {
     await Promise.all([admin,recruiter,restricted,desktop].map((context)=>context.close()));
   }

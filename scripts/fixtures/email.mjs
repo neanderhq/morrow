@@ -23,9 +23,9 @@ function createProvider(createServer, fixtureSender) {
     let raw = '';
     for await (const part of req) raw += part;
     const body = JSON.parse(raw);
-    const key = body.EmailTags?.find(tag => ['MorrowRejectionId', 'MorrowApplicationVerification'].includes(tag.Name))?.Value;
+    const key = body.EmailTags?.find(tag => ['MorrowRejectionId', 'MorrowEmail'].includes(tag.Name))?.Value;
     if (!key || body.FromEmailAddress !== fixtureSender || body.ConfigurationSetName !== 'morrow-fixture' ||
-        !body.Destination.ToAddresses.every(x => /@candidate\.test$/.test(x)))
+        !body.Destination.ToAddresses.every(x => /@(candidate|morrow)\.test$/.test(x)))
       return send(400, {message:'Invalid fixture message'}, 'BadRequestException');
     const previous = byRequest.get(key) || 0;
     byRequest.set(key, previous + 1);

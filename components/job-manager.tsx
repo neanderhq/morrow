@@ -41,7 +41,7 @@ const draftOf = (job: Job): Draft => ({ title: job.title, department: job.depart
 const applications = (count: number) => `${count} ${count === 1 ? "application" : "applications"}`;
 const pageSize = 25;
 
-function JobDrawer({ job, open, people, close, ask }: { job: Job | null; open: boolean; people: { hiringManagers: Person[]; interviewers: Person[] }; close: () => void; ask: ReturnType<typeof useAsk>[0] }) {
+function JobDrawer({ job, open, people, close, created, ask }: { job: Job | null; open: boolean; people: { hiringManagers: Person[]; interviewers: Person[] }; close: () => void; created: () => void; ask: ReturnType<typeof useAsk>[0] }) {
   const router = useRouter();
   const [start] = useState(() => job ? draftOf(job) : blank);
   const [draft, setDraft] = useState(start), [saving, setSaving] = useState(false), [error, setError] = useState("");
@@ -63,6 +63,7 @@ function JobDrawer({ job, open, people, close, ask }: { job: Job | null; open: b
       await send(job ? `/api/jobs/${job.id}` : "/api/jobs", job ? "PATCH" : "POST", { ...draft, hiringManagerId: draft.hiringManagerId || null, ...(job ? { updatedAt: job.updatedAt } : {}) });
       toast(job ? "Job saved" : "Draft created. Publish it when it is ready.");
       close();
+      if (!job) created();
       router.refresh();
     } catch (failure) { setError((failure as Error).message); } finally { setSaving(false); }
   }
@@ -96,6 +97,8 @@ export function JobManager({ jobs, people, canManage }: { jobs: Job[]; people: {
   const [ask, question] = useAsk();
   const edit = (job: Job | null) => setEditing((now) => ({ key: now.key + 1, job, open: true }));
   const filtered = Boolean(address.get("search") || address.get("status"));
+  // A filter must not hide the draft somebody just made.
+  const showDraft = () => { if (address.get("search") || (address.get("status") && !address.many("status").includes("draft"))) address.change({ search: "", status: "draft" }); };
   const page = Math.min(Math.max(1, Number(address.get("page")) || 1), Math.max(1, Math.ceil(jobs.length / pageSize)));
 
   async function change(job: Job, action: "publish" | "close" | "reopen") {
@@ -148,7 +151,7 @@ export function JobManager({ jobs, people, canManage }: { jobs: Job[]; people: {
       </div>
       <Pager page={page} pageSize={pageSize} total={jobs.length} noun="jobs" onPage={(next) => address.change({ page: String(next) })} />
     </div>
-    {canManage && <JobDrawer key={editing.key} job={editing.job} open={editing.open} people={people} ask={ask} close={() => setEditing((now) => ({ ...now, open: false }))} />}
+    {canManage && <JobDrawer key={editing.key} job={editing.job} open={editing.open} people={people} ask={ask} created={showDraft} close={() => setEditing((now) => ({ ...now, open: false }))} />}
     {question}
   </>;
 }
