@@ -3,7 +3,7 @@ import { SetupForm } from "../../components/auth-forms";
 import { AuthFrame } from "../../components/auth-frame";
 import { hasWorkspace } from "../../server/access";
 
-export const metadata = { referrer: "no-referrer" } as const;
+export const metadata = { title: "Set up workspace", referrer: "no-referrer" } as const;
 
 export default async function SetupPage() {
   if (await hasWorkspace()) redirect("/login");

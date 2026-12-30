@@ -1,8 +1,12 @@
 "use client";
 
-import { BriefcaseBusiness, ClipboardList, LayoutDashboard, ScrollText, Users, UserRound, UserRoundCog } from "lucide-react";
+import { LoaderCircle, BriefcaseBusiness, ClipboardList, LayoutDashboard, ScrollText, Users, UserRound, UserRoundCog } from "lucide-react";
+import { PageEnter } from "./motion";
+import { useState, useTransition, type ReactNode } from "react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
+
+import { AppShell } from "./app-shell";
 
 const navigation = [
   { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
@@ -14,30 +18,51 @@ const navigation = [
   { href: "/profile", label: "Profile", icon: UserRound },
 ];
 
-export function Location() {
-  const path = usePathname();
-  const current = navigation.find(item => path === item.href || path.startsWith(item.href + "/"));
-  return <nav aria-label="Breadcrumb"><Link href="/dashboard">Workspace</Link> / <span aria-current="page">{current?.label ?? "Overview"}</span></nav>;
-}
+type Props = { userId: string; workspace: string; role: string; name: string; email: string; children: ReactNode };
 
-export function WorkspaceNavigation({ isAdmin }: { isAdmin: boolean }) {
+export function WorkspaceNavigation({ userId, workspace, role, name, email, children }: Props) {
   const pathname = usePathname();
-  return (
-    <nav aria-label="Main navigation" className="grid grid-cols-2 gap-1 px-3 pb-3 min-[360px]:grid-cols-3 md:mt-6 md:grid-cols-1 md:px-0 md:pb-0">
-      {navigation.filter(({ adminOnly }) => !adminOnly || isAdmin).map(({ href, label, icon: Icon }) => {
-        const current = pathname === href ? "page" : pathname.startsWith(href + "/") ? "location" : undefined;
-        return (
-          <Link
-            key={href} title={label} aria-label={label}
-            href={href}
-            aria-current={current}
-            className="flex min-h-11 min-w-0 md:min-h-10 items-center gap-1.5 rounded-md px-2 py-2 text-xs text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring aria-[current]:bg-sidebar-accent aria-[current]:font-semibold aria-[current]:text-sidebar-accent-foreground md:gap-3 md:px-3 md:text-sm"
-          >
-            <Icon aria-hidden="true" className="size-4 shrink-0" />
-            <span>{label}</span>
-          </Link>
-        );
-      })}
-    </nav>
-  );
+  const router = useRouter();
+  const [pending, startTransition] = useTransition();
+  const [destination, setDestination] = useState("");
+  const [signingOut, setSigningOut] = useState(false);
+  const current = navigation.find(item => pathname === item.href || pathname.startsWith(item.href + "/")) ?? navigation[0];
+  const detail = current.href !== pathname;
+  const crumbs = [
+    { label: current.adminOnly || current.href === "/profile" ? "Manage" : "Workspace" },
+    { label: current.label, href: current.href },
+    ...(detail ? [{ label: current.href === "/applications" ? "Application review" : "Candidate" }] : []),
+  ];
+
+  async function signOut() {
+    setSigningOut(true);
+    try {
+      const response = await fetch("/api/auth/sign-out", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
+      if (response.ok) {
+        router.replace("/login");
+        router.refresh();
+      }
+    } finally {
+      setSigningOut(false);
+    }
+  }
+
+  return <AppShell
+    workspace={{ name: workspace }}
+    brand={{ name: "Neander Recruiting", href: "/dashboard", mark: <BriefcaseBusiness aria-hidden="true" /> }}
+    groups={[{ caption: "Workspace", items: navigation.slice(0, 4) }]}
+    manage={navigation.slice(4).filter(item => !item.adminOnly || role === "admin")}
+    account={{ id: userId, name, email, role: role.replaceAll("_", " ").replace(/\b\w/g, letter => letter.toUpperCase()), signOut, signingOut, page: { href: "/profile", label: "Profile" } }}
+    current={pending ? destination : current.href}
+    crumbs={crumbs}
+    headerEnd={pending ? <LoaderCircle role="status" aria-label="Loading page" data-loader="spin" className="size-4 text-muted-foreground" /> : null}
+    link={Link}
+    onNavigate={(event, href) => {
+      event.preventDefault();
+      setDestination(href);
+      startTransition(() => router.push(href));
+    }}
+  >
+    <PageEnter page={pathname}><div className="min-w-0">{children}</div></PageEnter>
+  </AppShell>;
 }

@@ -56,6 +56,7 @@ async function scorecard(page, origin, admin) {
   await json(await post({ action: 'assign', interviewerIds: [interviewer] }));
 
   await applicationPage(page, origin, seniorApplication, 'Alex Rivera', false);
+  await page.locator('summary').filter({ hasText: 'Scorecards' }).click();
   const section = page.locator('#interview-feedback');
   await section.getByLabel(criteria[0], { exact: true }).selectOption('4');
   await section.getByLabel(criteria[1], { exact: true }).selectOption('4');
@@ -76,6 +77,7 @@ async function scorecard(page, origin, admin) {
 
 async function manualInterview(page, origin) {
   await applicationPage(page, origin, seniorApplication, 'Alex Rivera', true);
+  await page.locator('summary').filter({ hasText: 'Interviews' }).click();
   const section = page.locator('#manual-interviews');
   await section.getByRole('button', { name: 'Schedule interview' }).press('Enter');
   const form = section.getByRole('form', { name: 'New interview' });
@@ -104,6 +106,7 @@ async function manualInterview(page, origin) {
 
 async function rejectionPreview(page, origin) {
   await applicationPage(page, origin, designerApplication, 'Jamie Chen', true);
+  await page.locator('summary').filter({ hasText: 'Rejection email' }).click();
   const section = page.locator('#rejection-email');
   const form = await openRejectionPreview(section);
   await form.getByText('jamie@candidate.test').waitFor();

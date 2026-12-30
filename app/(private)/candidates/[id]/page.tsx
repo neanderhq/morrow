@@ -11,16 +11,19 @@ const stageLabels: Record<string, string> = {
   offer: "Offer", hired: "Hired", rejected: "Rejected",
 };
 
-export default async function CandidateDetailPage({ params }: { params: Promise<{ id: string }> }) {
+export default async function CandidateDetailPage({ params, searchParams }: { searchParams: Promise<{ from?: string; search?: string }>; params: Promise<{ id: string }> }) {
   const member = await getMember();
   if (!member) redirect("/login");
   const { id } = await params;
+  const { from, search } = await searchParams;
+  const candidates = from === "candidates";
+  const back = candidates ? "/candidates" + (typeof search === "string" && search ? "?search=" + encodeURIComponent(search) : "") : "/applications";
   if (!isUuid(id)) notFound();
   const view = await getCandidateView(member, id);
   if (!view) notFound();
   return <div className="grid gap-6">
     <header>
-      <Link href="/applications" className="text-sm text-muted-foreground hover:text-foreground">← Applications</Link>
+      <Link href={back} className="text-sm text-muted-foreground hover:text-foreground">← {candidates ? "Candidates" : "Applications"}</Link>
       <h1 className="mt-3 [overflow-wrap:anywhere] text-2xl">{view.candidate.name}</h1>
       {view.candidate.email && <p className="mt-2 break-words text-muted-foreground [overflow-wrap:anywhere]">{view.candidate.email}</p>}
     </header>
@@ -35,3 +38,5 @@ export default async function CandidateDetailPage({ params }: { params: Promise<
     </section>
   </div>;
 }
+
+export const metadata = { title: "Candidate details" };

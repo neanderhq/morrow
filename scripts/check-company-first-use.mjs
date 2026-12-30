@@ -202,6 +202,7 @@ export async function checkCompanyFirstUse(browser, origin, capture, restart, ad
     assert.equal((await candidate.request.get(origin + '/api' + applicationPath + '/resume')).status(), 401);
     assert.equal((await other.request.get(origin + cardPath)).status(), 403);
     assert.equal((await other.request.get(origin + '/api' + applicationPath + '/resume')).status(), 403);
+    await page.locator('summary').filter({ hasText: 'Scorecards' }).first().click();
     const scorecards = page.locator('#interview-feedback');
     await scorecards.getByLabel('Rubric criteria', { exact: true }).fill('Explains tradeoffs\nSupports findings with evidence');
     await activate(page, scorecards.getByRole('button', { name: 'Save job rubric' }));
@@ -216,6 +217,7 @@ export async function checkCompanyFirstUse(browser, origin, capture, restart, ad
     await reviewPage.waitForURL('**' + applicationPath);
     await reviewPage.getByRole('heading', { name: applicant, exact: true }).waitFor();
     assert.equal(new URL(reviewPage.url()).pathname, applicationPath);
+    await reviewPage.locator('summary').filter({ hasText: 'Scorecards' }).first().click();
     const editor = reviewPage.locator('#interview-feedback');
     await activate(reviewPage, editor.getByRole('button', { name: 'Submit scorecard' }));
     await editor.getByRole('alert').getByText(/rate every criterion/i).waitFor();
@@ -224,6 +226,7 @@ export async function checkCompanyFirstUse(browser, origin, capture, restart, ad
     await activate(reviewPage, editor.getByRole('button', { name: 'Save draft' }));
     await editor.getByText('Scorecard draft saved.').waitFor();
     await reviewPage.reload();
+    await reviewPage.locator('summary').filter({ hasText: 'Scorecards' }).click();
     assert.equal(await editor.getByLabel('Written evidence', { exact: true }).inputValue(), evidence);
     const pending = await json(await admin.request.get(origin + cardPath));
     assert.equal(pending.cards[0].notes, null);
@@ -235,6 +238,7 @@ export async function checkCompanyFirstUse(browser, origin, capture, restart, ad
     await captureScreen(reviewPage, '08-interviewer-submission-phone');
     await restart();
     await page.reload();
+    await page.locator('summary').filter({ hasText: 'Scorecards' }).click();
     await scorecards.getByText(evidence, { exact: true }).waitFor();
     const persisted = await json(await admin.request.get(origin + cardPath));
     assert.equal(persisted.cards[0].notes, evidence);

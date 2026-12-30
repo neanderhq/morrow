@@ -79,6 +79,7 @@ export async function checkRejectionDelivery(browser, origin, password, capture,
   try {
     const page = await admin.newPage();
     await page.goto(origin + '/applications/' + APPLICATION);
+    await page.locator('summary').filter({ hasText: 'Rejection email' }).click();
     const email = page.locator('#rejection-email');
     const preview = await openRejectionPreview(email);
     const subjectField = preview.getByLabel('Subject',{exact:true});
@@ -104,6 +105,7 @@ export async function checkRejectionDelivery(browser, origin, password, capture,
     assert.equal((await read(SIBLING)).messages.length,0);
     assert.equal((await post(APPLICATION,{action:'send',id:queued.id},restricted)).status(),403);
     await page.reload();
+    await page.locator('summary').filter({ hasText: 'Rejection email' }).click();
     await email.getByRole('button',{name:'Send email',exact:true}).press('Enter');
     await email.getByText('Accepted by provider',{exact:true}).waitFor();
     assert.equal((await json(await post(APPLICATION,{action:'send',id:queued.id},recruiter))).messages[0].status,'accepted');
@@ -115,6 +117,7 @@ export async function checkRejectionDelivery(browser, origin, password, capture,
     await screen(page,email,'rejection-accepted-phone',capture);
     const desktopPage = await desktop.newPage();
     await desktopPage.goto(origin + '/applications/' + APPLICATION);
+    await desktopPage.locator('summary').filter({ hasText: 'Rejection email' }).click();
     await desktopPage.locator('#rejection-email').getByText('Accepted by provider',{exact:true}).waitFor();
     await screen(desktopPage,desktopPage.locator('#rejection-email'),'rejection-accepted-desktop',capture);
 

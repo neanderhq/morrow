@@ -94,6 +94,7 @@ export async function checkNextRecruiting(browser, admin, origin, password, capt
 
     const page = await mobileAdmin.newPage();
     await page.goto(appPath);
+    await page.locator('summary').filter({ hasText: 'Scorecards' }).first().click();
     const score = page.locator('#interview-feedback');
     const criteria = score.getByLabel('Rubric criteria', { exact: true });
     await criteria.fill('Explains a design tradeoff');
@@ -115,6 +116,7 @@ export async function checkNextRecruiting(browser, admin, origin, password, capt
     assert.equal((await post(admin,'scorecards',{ action:'assign',interviewerIds:['morrow-demo-manager'] })).status(), 400);
     const interviewerPage = await interviewer.newPage();
     await interviewerPage.goto(appPath);
+    await interviewerPage.locator('summary').filter({ hasText: 'Scorecards' }).first().click();
     const editor = interviewerPage.locator('#interview-feedback');
     assert.equal(await editor.getByText(peerName, { exact: true }).count(),0);
     await editor.getByRole('button', {name:'Submit scorecard'}).press('Enter');
@@ -127,6 +129,7 @@ export async function checkNextRecruiting(browser, admin, origin, password, capt
     await interviewerPage.keyboard.press('Enter');
     await editor.getByText('Scorecard draft saved.', {exact:true}).waitFor();
     await interviewerPage.reload();
+    await interviewerPage.locator("summary").filter({ hasText: "Scorecards"}).click();
     await notes.waitFor();
     assert.equal(await notes.inputValue(), 'Fictional evidence on design tradeoffs.');
     const peerState = await json(await get(peer,'scorecards'));
@@ -158,6 +161,7 @@ export async function checkNextRecruiting(browser, admin, origin, password, capt
     assert.equal((await json(await get(manager,'scorecards'))).cards.find((row)=>row.interviewerId===INTERVIEWER).notes,submission.notes);
 
     await page.reload();
+    await page.locator('summary').filter({ hasText: 'Interviews' }).first().click();
     const schedule = page.locator('#manual-interviews');
     await schedule.getByRole('button',{name:'Schedule interview'}).press('Enter');
     const form = schedule.getByRole('form',{name:'New interview'});
@@ -194,6 +198,7 @@ export async function checkNextRecruiting(browser, admin, origin, password, capt
     assert.equal(date.bookings[0].startsAt,booking.startsAt);
     assert.equal((await post(admin,'interviews',{...overlap,id:booking.id,action:'reschedule',revision:0})).status(),409);
     await page.reload();
+    await page.locator("summary").filter({ hasText: "Interviews"}).click();
     await schedule.getByRole('button',{name:'Copy interview details'}).press('Enter');
     await schedule.getByText('Interview details copied. Share them with the candidate.',{exact:true}).waitFor();
     assert.match(await page.evaluate(()=>navigator.clipboard.readText()), /America\/New_York \(45 minutes\)/);
@@ -208,6 +213,7 @@ export async function checkNextRecruiting(browser, admin, origin, password, capt
 
     const desktopPage = await admin.newPage();
     await desktopPage.goto(appPath);
+    for (const summary of await desktopPage.locator('.review-section summary').all()) await summary.click();
     await desktopPage.locator('#interview-feedback').getByText('Feedback progress',{exact:true}).waitFor();
     await screen(desktopPage,desktopPage.locator('#interview-feedback'),'scorecard-progress-desktop',capture);
     await desktopPage.locator('#manual-interviews').getByText('Cancelled',{exact:true}).waitFor();

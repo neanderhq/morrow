@@ -5,5 +5,7 @@ import { getMember } from "../../server/access";
 
 export default async function LoginPage() {
   if (await getMember()) redirect("/dashboard");
-  return <AuthFrame title="Welcome back" description="Sign in to your company’s recruiting workspace."><LoginForm /></AuthFrame>;
+  return <AuthFrame signIn title="Welcome back" description="Sign in to your company’s recruiting workspace."><LoginForm /></AuthFrame>;
 }
+
+export const metadata = { title: "Sign in" };

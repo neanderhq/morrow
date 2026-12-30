@@ -1,4 +1,6 @@
 "use client";
+import { PageHeading } from "@/components/app-shell";
+import { CollectionLoading } from "./collection-loading";
 
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
@@ -180,11 +182,11 @@ export function JobManager({ role }: { role: StaffRole }) {
     else setError("Copy was blocked. Open the public posting and copy the address from your browser.");
   }
 
-  return <div className="grid min-w-0 grid-cols-1 gap-6">
-    <header className="flex flex-wrap items-end justify-between gap-4">
-      <div><h1 className="text-2xl">Jobs</h1><p className="mt-2 text-muted-foreground">Open roles, hiring teams, and applications in your workspace.</p></div>
+  return <>
+    <PageHeading title="Jobs" description="Open roles, hiring teams, and applications in your workspace.">
       {canManage && <Button ref={createTrigger} type="button" aria-haspopup="dialog" onClick={(event) => openEditor(emptyDraft(), event.currentTarget)}>Create job</Button>}
-    </header>
+    </PageHeading>
+    <div className="grid min-w-0 grid-cols-1 gap-6">
     {error && <p role="alert" className="rounded-md border border-destructive/40 bg-destructive/5 px-4 py-3 text-sm text-destructive">{error}</p>}
     {message && <p role="status" className="text-sm font-medium text-success">{message}</p>}
     <Dialog open={draft !== null} onOpenChange={(open) => { if (!open && !saving) setDraft(null); }}>
@@ -226,7 +228,7 @@ export function JobManager({ role }: { role: StaffRole }) {
     </Dialog>
 
     <div className="flex flex-wrap items-end justify-between gap-3"><div><h2 className="text-base font-semibold">Openings</h2><p className="mt-1 text-sm text-muted-foreground">{canManage ? "Manage job details and lifecycle." : "Only jobs assigned to you are shown."}</p></div><div className="grid gap-1.5"><Label htmlFor="job-filter">Filter by status</Label><Select value={filter} onValueChange={setFilter}><SelectTrigger id="job-filter" className="min-w-40"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">All statuses</SelectItem><SelectItem value="draft">Draft</SelectItem><SelectItem value="published">Published</SelectItem><SelectItem value="closed">Closed</SelectItem></SelectContent></Select></div></div>
-    {loading ? <p className="py-8 text-center text-sm text-muted-foreground">Loading jobs…</p> : jobs.length === 0 ? <Card className="py-0"><CardContent className="px-6 py-12 text-center"><h3 className="text-sm font-semibold">No jobs match this filter</h3><p className="mt-2 text-muted-foreground">{canManage ? "Create a draft to get started." : "You’ll see jobs here when you’re assigned to them."}</p></CardContent></Card> : <div className="grid min-w-0 grid-cols-1 gap-3">{jobs.map((job) => <Card className="py-0" id={`job-${job.id}`} key={job.id}><CardContent className="flex min-w-0 flex-col gap-4 p-4 sm:flex-row sm:items-center sm:justify-between sm:p-6"><div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><h3 className="min-w-0 wrap-anywhere text-sm font-semibold">{job.title}</h3><Badge variant="secondary">{stateLabel(job.state)}</Badge>{job.remote && <Badge variant="outline">Remote</Badge>}</div><p className="mt-1 wrap-anywhere text-sm text-muted-foreground">{[job.department, job.location, employmentLabel(job.employmentType), job.hiringManagerName ? `Hiring manager: ${job.hiringManagerName}` : "No hiring manager"].filter(Boolean).join(" · ")}</p><p className="mt-2 text-sm"><Link className="text-primary underline underline-offset-4" href={`/applications?job=${job.id}`}>{job.applicationCount} {job.applicationCount === 1 ? "application" : "applications"}</Link></p></div><div className="flex flex-wrap gap-2">{canManage ? <>
+    {loading ? <CollectionLoading label="Loading jobs…" /> : jobs.length === 0 ? <Card className="py-0"><CardContent className="px-6 py-12 text-center"><h3 className="text-sm font-semibold">No jobs match this filter</h3><p className="mt-2 text-muted-foreground">{canManage ? "Create a draft to get started." : "You’ll see jobs here when you’re assigned to them."}</p></CardContent></Card> : <div data-panel="" data-records="">{jobs.map((job) => <article id={`job-${job.id}`} key={job.id}><div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><h3 className="min-w-0 wrap-anywhere text-sm font-semibold">{job.title}</h3><Badge variant="secondary">{stateLabel(job.state)}</Badge>{job.remote && <Badge variant="outline">Remote</Badge>}</div><p className="mt-1 wrap-anywhere text-sm text-muted-foreground">{[job.department, job.location, employmentLabel(job.employmentType), job.hiringManagerName ? `Hiring manager: ${job.hiringManagerName}` : "No hiring manager"].filter(Boolean).join(" · ")}</p><p className="mt-2 text-sm"><Link className="text-primary underline underline-offset-4" href={`/applications?job=${job.id}`}>{job.applicationCount} {job.applicationCount === 1 ? "application" : "applications"}</Link></p></div><div className="flex flex-wrap gap-2 md:max-w-[50%] md:justify-end">{canManage ? <>
         <Button type="button" size="sm" variant="outline" aria-haspopup="dialog" aria-label={`Edit ${job.title}`} onClick={(event) => editJob(job, event.currentTarget)}>Edit</Button>
         {job.state === "draft" && <Button type="button" size="sm" onClick={() => void transition(job, "publish")} disabled={pendingJob === job.id}>Publish</Button>}
         {job.state !== "closed" && <Button type="button" size="sm" variant="outline" onClick={() => void transition(job, "close")} disabled={pendingJob === job.id}>Close</Button>}
@@ -235,8 +237,8 @@ export function JobManager({ role }: { role: StaffRole }) {
           <Button variant="outline" size="sm" asChild><Link href={`/careers/${job.id}`} target="_blank" rel="noopener">Open public posting</Link></Button>
           <Button type="button" size="sm" variant="outline" onClick={() => void copyApplicationLink(job)}>Copy application link</Button>
         </>}
-      </> : <Link className="text-sm text-primary underline underline-offset-4" href={`/applications?job=${job.id}`}>View applications</Link>}</div></CardContent></Card>)}</div>}
+      </> : <Link className="text-sm text-primary underline underline-offset-4" href={`/applications?job=${job.id}`}>View applications</Link>}</div></article>)}</div>}
 
     {role === "admin" && <section className="grid gap-3 border-t pt-6"><div className="flex flex-wrap items-start justify-between gap-3"><div><h2 className="text-base font-semibold">Recent audit activity</h2><p className="mt-1 text-sm text-muted-foreground">Job changes and new applications, recorded with an actor and time.</p></div><Link className="text-sm font-medium text-primary underline underline-offset-4" href="/audit">View full Audit</Link></div>{events.length ? <div className="divide-y rounded-lg border">{events.slice(0, 20).map((event) => <div key={event.id} className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-sm"><span className="min-w-0 wrap-anywhere"><strong className="font-medium">{event.actorName || "Candidate"}</strong> · {event.action.replaceAll(".", " ")}{typeof event.details.title === "string" ? ` · ${event.details.title}` : typeof event.details.jobTitle === "string" ? ` · ${event.details.jobTitle}` : ""}{typeof event.details.applicantEmail === "string" ? ` · ${event.details.applicantEmail}` : ""}</span><time className="text-muted-foreground" dateTime={event.createdAt}>{new Date(event.createdAt).toLocaleString()}</time></div>)}</div> : <p className="text-sm text-muted-foreground">No recruiting activity recorded yet.</p>}</section>}
-  </div>;
+  </div></>;
 }

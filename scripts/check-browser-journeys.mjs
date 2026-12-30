@@ -31,14 +31,15 @@ export async function checkBrowserJourneys(browser, admin, origin, jobId, mailbo
     await assertContained(page, 'staff roster');
 
     await page.goto(origin + '/jobs');
-    await page.getByRole('button', { name: 'Open navigation' }).click();
+    await page.getByRole('button', { name: 'Open menu' }).click();
     const nav = page.getByRole('navigation', { name: 'Main navigation' });
     const current = nav.getByRole('link', { name: 'Jobs', exact: true });
     assert.equal(await current.getAttribute('aria-current'), 'page');
-    assert.equal(await nav.getByRole('link').count(), 7);
+    assert.equal(await nav.getByRole('link').count(), 4);
+    assert.equal(await page.getByRole('navigation', { name: 'Manage' }).getByRole('link').count(), 3);
     assert.ok(await nav.evaluate(el => el.scrollWidth === el.clientWidth), 'All staff sections fit inside the navigation');
 
-    await page.getByRole('button', { name: 'Close navigation' }).click();
+    await page.getByRole('button', { name: 'Close menu' }).click();
     await nav.waitFor({ state: 'hidden' });
 
     const create = page.getByRole('button', { name: 'Create job', exact: true });

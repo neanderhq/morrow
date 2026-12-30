@@ -1,5 +1,7 @@
 "use client";
+import { CollectionLoading } from "./collection-loading";
 
+import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { useEffect, useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
@@ -10,8 +12,10 @@ import { Label } from "@/components/ui/label";
 type Candidate = { id: string; name: string; email: string | null; applicationCount: number; latestApplicationAt: string | null };
 
 export function CandidatesList() {
-  const [search, setSearch] = useState("");
-  const [submittedSearch, setSubmittedSearch] = useState("");
+  const router = useRouter();
+  const submittedSearch = useSearchParams().get("search") ?? "";
+  const [search, setSearch] = useState(submittedSearch);
+  useEffect(() => setSearch(submittedSearch), [submittedSearch]);
   const [candidates, setCandidates] = useState<Candidate[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -37,7 +41,7 @@ export function CandidatesList() {
 
   function submitSearch(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    setSubmittedSearch(search.trim());
+    router.push(search.trim() ? `/candidates?search=${encodeURIComponent(search.trim())}` : "/candidates");
   }
 
   return <div className="grid gap-4">
@@ -46,13 +50,12 @@ export function CandidatesList() {
       <Button type="submit">Search</Button>
     </form>
     {error && <p role="alert" className="rounded-md border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">{error}</p>}
-    {loading ? <p className="py-8 text-center text-sm text-muted-foreground">Loading candidates…</p>
-      : candidates.length ? <div className="grid gap-3">{candidates.map((candidate) => <Card className="py-0" key={candidate.id}>
-        <CardContent className="flex min-w-0 flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between sm:p-6">
+    {loading ? <CollectionLoading label="Loading candidates…" />
+      : candidates.length ? <div data-panel="" data-records="">{candidates.map((candidate) => <article key={candidate.id}>
+
           <div className="min-w-0"><h2 className="break-words [overflow-wrap:anywhere] text-sm font-semibold">{candidate.name}</h2>{candidate.email && <p className="mt-1 break-words text-sm text-muted-foreground [overflow-wrap:anywhere]">{candidate.email}</p>}<p className="mt-2 text-sm text-muted-foreground">{candidate.applicationCount} {candidate.applicationCount === 1 ? "application" : "applications"}{candidate.latestApplicationAt ? ` · Latest ${new Date(candidate.latestApplicationAt).toLocaleDateString()}` : ""}</p></div>
-          <Link className="shrink-0 text-sm font-medium text-primary underline underline-offset-4" href={`/candidates/${candidate.id}`}>View candidate</Link>
-        </CardContent>
-      </Card>)}</div>
+          <Link className="shrink-0 text-sm font-medium text-primary underline underline-offset-4" href={`/candidates/${candidate.id}?from=candidates&search=${encodeURIComponent(submittedSearch)}`}>View candidate</Link>
+        </article>)}</div>
         : <Card className="py-0"><CardContent className="px-6 py-12 text-center"><h2 className="text-base font-semibold">No candidates found</h2><p className="mt-2 text-sm text-muted-foreground">Try a different name or email search.</p></CardContent></Card>}
   </div>;
 }

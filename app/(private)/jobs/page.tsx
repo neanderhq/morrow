@@ -6,3 +6,5 @@ export default async function JobsPage() {
   if (!member) return null;
   return <JobManager role={member.role} />;
 }
+
+export const metadata = { title: "Jobs" };

@@ -1,4 +1,5 @@
 "use client";
+import { CollectionLoading } from "./collection-loading";
 
 import "../src/neander-design-pack/attio/2.0.0/attio-tokens.css";
 import Link from "next/link";
@@ -131,7 +132,7 @@ export function AuditLog() {
 
     <AttioSection title="Activity" description={`${total.toLocaleString()} ${total === 1 ? "entry" : "entries"}`}>
       {error && <p role="alert" className="rounded-md border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">{error}</p>}
-      {loading ? <p className="py-8 text-center text-sm text-muted-foreground">Loading audit activity…</p> : events.length === 0 ? <AttioCard><p className="py-7 text-center text-sm text-muted-foreground">No audit activity matches these filters.</p></AttioCard> : <div className="grid min-w-0 gap-2">
+      {loading ? <CollectionLoading label="Loading audit activity…" /> : events.length === 0 ? <AttioCard><p className="py-7 text-center text-sm text-muted-foreground">No audit activity matches these filters.</p></AttioCard> : <div className="grid min-w-0 gap-2">
         {events.map((event) => <AttioCard key={event.id} padding={3}>
           <article className="grid min-w-0 gap-2 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-start">
             <div className="grid min-w-0 gap-2">

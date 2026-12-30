@@ -1,3 +1,4 @@
+import { ThemeToggle } from "@/components/theme-toggle";
 import Link from "next/link";
 import { and, eq } from "drizzle-orm";
 import { notFound } from "next/navigation";
@@ -24,7 +25,7 @@ export default async function CareerDetailPage({ params }: { params: Promise<{ i
     .where(and(eq(jobs.id, id), eq(workspaces.singletonKey, "primary"))).limit(1);
   if (!job || job.state === "draft") notFound();
   return <main className="min-h-screen bg-muted/30">
-    <header className="border-b bg-background"><div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-2 px-5 py-5"><Link href="/careers" className="break-words font-semibold [overflow-wrap:anywhere]">{job.workspaceName} careers</Link><Link href="/careers" className="text-sm text-muted-foreground hover:text-foreground">All openings</Link></div></header>
+    <header className="border-b bg-background"><div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-2 px-5 py-5"><Link href="/careers" className="break-words font-semibold [overflow-wrap:anywhere]">{job.workspaceName} careers</Link><Link href="/careers" className="text-sm text-muted-foreground hover:text-foreground">All openings</Link><ThemeToggle /></div></header>
     <div className="mx-auto grid max-w-5xl gap-6 px-5 py-8 sm:py-12">
       {job.state === "closed" ? <Card className="py-0"><CardContent className="px-6 py-12 text-center"><h1 className="text-2xl">This job is no longer accepting applications</h1><p className="mt-3 text-muted-foreground">This position has closed. Browse our other open roles instead.</p><Button asChild className="mt-6"><Link href="/careers">View open positions</Link></Button></CardContent></Card> : <>
         <section className="min-w-0"><Badge variant="secondary" className="mb-3">{employment[job.employmentType]}{job.remote ? " · Remote" : ""}</Badge><h1 className="[overflow-wrap:anywhere]">{job.title}</h1><p className="mt-3 break-words text-muted-foreground [overflow-wrap:anywhere]">{[job.department, job.location].filter(Boolean).join(" · ")}</p></section>
@@ -36,3 +37,5 @@ export default async function CareerDetailPage({ params }: { params: Promise<{ i
     </div>
   </main>;
 }
+
+export const metadata = { title: "Job description" };

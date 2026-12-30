@@ -1,3 +1,4 @@
+import { PageHeading } from "@/components/app-shell";
 import { getMember } from "../../../server/access";
 import { ApplicationsList } from "../../../components/applications-list";
 
@@ -5,5 +6,9 @@ export default async function ApplicationsPage({ searchParams }: { searchParams:
   const member = await getMember();
   if (!member) return null;
   const { job, stage, search } = await searchParams;
-  return <div className="grid min-w-0 gap-6"><header><h1 className="text-2xl">Applications</h1><p className="mt-2 text-muted-foreground">Search and filter applications for jobs you manage or are assigned to.</p></header><ApplicationsList jobId={job} stage={stage} search={search} /></div>;
+  return <>
+    <PageHeading title="Applications" description="Search and filter applications for jobs you manage or are assigned to." />
+    <div className="grid min-w-0 gap-6"><ApplicationsList jobId={job} stage={stage} search={search} /></div></>;
 }
+
+export const metadata = { title: "Applications" };

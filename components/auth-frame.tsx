@@ -1,12 +1,13 @@
-import { BriefcaseBusiness as ProductIcon } from "lucide-react";
+import { ThemeToggle } from "@/components/theme-toggle";
 import type { ReactNode } from "react";
 
 /** Shared frame for sign-in, setup, reset and invitation screens. */
-export function AuthFrame({ title, description, children }: { title: string; description?: ReactNode; children: ReactNode }) {
-  return <main className="grid min-h-screen place-items-center bg-[#f5f5f5] px-5 py-10 dark:bg-background">
+export function AuthFrame({ title, description, children, signIn = false }: { signIn?: boolean; title: string; description?: ReactNode; children: ReactNode }) {
+  return <main data-sign-in={signIn || undefined} className="grid min-h-screen place-items-center bg-[#f5f5f5] px-5 py-10 dark:bg-background">
+    {signIn && <ThemeToggle iconOnly />}
     <div className="grid w-[min(100%,440px)] gap-7">
       <div className="flex items-center justify-center gap-3">
-        <span data-ui="brand-mark" data-auth="" aria-hidden="true"><ProductIcon /></span><span data-ui="brand-name">Neander Recruiting</span>
+        <span data-ui="brand-mark" data-auth="" aria-hidden="true"><img src="/recruiting.svg" alt="" data-brand-mark="" className="size-full rounded-lg" /></span><span data-ui="brand-name">Neander Recruiting</span>
       </div>
       <section data-slot="card" className="min-w-0 rounded-2xl border bg-card p-8 text-card-foreground shadow-[0_1px_2px_rgb(0_0_0/0.04)] [&_[data-slot=input]]:h-11 [&_[data-slot=input]]:bg-background">
         <h1 className="text-2xl font-semibold tracking-[-0.025em]">{title}</h1>
@@ -14,6 +15,7 @@ export function AuthFrame({ title, description, children }: { title: string; des
         <div className="mt-7">{children}</div>
       </section>
       <p className="text-center text-xs text-muted-foreground">A private workspace for your recruiting team.</p>
+      {!signIn && <div className="text-center"><ThemeToggle /></div>}
     </div>
   </main>;
 }
