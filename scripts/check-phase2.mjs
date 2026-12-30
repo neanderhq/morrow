@@ -86,7 +86,10 @@ async function changeStatus(cookie, jobId, action) {
 }
 
 async function apply(jobId, email, fileBytes) {
-  return submitFixtureApplication(origin, jobId, applicationForm(email, fileBytes), mailbox);
+  const result = await submitFixtureApplication(origin, jobId, applicationForm(email, fileBytes));
+  // The public answer never names the application, so staff data has to.
+  if (result.response.status === 201) result.json.applicationId = (await database.query('SELECT id FROM application WHERE job_id = $1 AND applicant_email = $2', [jobId, email.toLowerCase()])).rows[0]?.id;
+  return result;
 }
 
 try {
@@ -166,8 +169,8 @@ try {
   assert.equal(firstApplication.response.status, 201, JSON.stringify(firstApplication.json));
   applicationIds.push(firstApplication.json.applicationId);
   const duplicate = await apply(firstJob, candidateEmails[0].toUpperCase());
-  assert.equal(duplicate.response.status, 409);
-  assert.match(duplicate.json.error, /already applied/i);
+  assert.equal(duplicate.response.status, 201, 'A second try gets the same answer as the first');
+  assert.equal(duplicate.json.applicationId, firstApplication.json.applicationId, 'The first application stays');
   const sameCandidateOtherJob = await apply(secondJob, candidateEmails[0]);
   assert.equal(sameCandidateOtherJob.response.status, 201, JSON.stringify(sameCandidateOtherJob.json));
   applicationIds.push(sameCandidateOtherJob.json.applicationId);

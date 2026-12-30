@@ -28,40 +28,29 @@ password-recovery mechanism.
 
 ## Submissions and data
 
-Public applications require a code delivered to the applicant's email address.
-Each signed browser identity can make ten attempts and five email-verified
-submissions per minute. Verification email requests have separate limits of
-five per ten minutes per browser identity and five per ten minutes per recipient.
-The recipient limit applies across browser identities and job openings.
+Anyone can apply without proving their email address. Staff see "Not confirmed"
+beside such an address. An application with a known address never joins or changes
+the person already there; staff see that both may be the same person. A second
+application for the same job keeps the first one, gets the same public answer, and
+is noted for staff. Because of that, a stranger who applies first with somebody
+else's address keeps the place until staff notice.
 
-A browser identity is free to request, so these limits alone do not stop one
-client that asks for a new identity before each request. When Neander supplies
-the optional trusted client IP binding (`TRUSTED_CLIENT_IP_HEADER`), all browser
-identities from one client address also share thirty verification emails per ten
-minutes. IPv6 addresses count per /64. Only a request that passes all three
-limits spends the address and recipient budgets: they are reserved together, and
-a denial by either spends neither. Requests for a recipient who is already at the
-limit therefore leave the address's budget for its other applicants. Incomplete
-forms and submissions with a delivered code spend neither budget, so applicants
-behind one address can still submit their codes after the address has used its
-budget. Neander's load balancer sets this header and
-replaces any value the client sends. Morrow never reads `X-Forwarded-For` for
-application limits.
+Each signed browser identity can make ten attempts and five applications per
+minute, and five applications per ten minutes. A browser identity is free to
+request. When Neander supplies the optional trusted client IP binding
+(`TRUSTED_CLIENT_IP_HEADER`), everyone behind one client address therefore shares
+thirty applications and ninety uploads per ten minutes. IPv6 addresses count per
+/64. Without the binding all applicants share 150 applications and 450 uploads
+per ten minutes, so a flood can make others wait but cannot fill the database
+without limit. Uploads count before the file is read. A résumé is stored only
+together with its application, so a broken or abandoned upload leaves nothing
+behind. Morrow never reads `X-Forwarded-For` for application limits.
 
 Neander fills the binding for cloud Preview when it can confirm the preview's
 allocation at launch; a Preview launched after that check failed or timed out
 runs without it. A Published app gets it only once Neander serves that app
 through its load balancer alone, which Neander enables per deployment and never
 on a first Publish. Desktop Preview never gets it.
-Without the binding, or on a request that lacks a valid address in the named
-header, only the browser and recipient limits apply. Applicants with separate
-browser identities and email addresses then have independent budgets.
-
-Applicants behind one shared address, such as an office network or a mobile
-carrier, share the per-address email budget. Once thirty codes have been sent
-there in ten minutes, the next applicant there waits for the window to reopen.
-A sender spread over many addresses is not bounded by it. Morrow has no
-per-person or global cap.
 
 Staff sign-in is limited per client address. It uses the trusted client address
 when the binding supplies one. Otherwise it keys on the first `X-Forwarded-For`

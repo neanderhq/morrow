@@ -58,6 +58,7 @@ export function WorkspaceNavigation({ userId, workspace, logo, role, name: userN
   ];
 
   async function signOut() {
+    if (hasUnsaved() && !await ask({ title: "Sign out without saving?", text: "What you typed on this page has not been saved.", action: "Sign out", destructive: true })) return;
     setSigningOut(true);
     try {
       const response = await fetch("/api/auth/sign-out", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });

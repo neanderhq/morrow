@@ -1,6 +1,6 @@
 "use client";
 
-import { LoaderCircle, Monitor, Moon, Sun } from "lucide-react";
+import { CircleUserRound, History, KeyRound, LoaderCircle, Mail, Monitor, Moon, Settings2, Sun, SunMoon, Users, type LucideIcon } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
@@ -16,10 +16,10 @@ import { Button } from "@/components/ui/button";
 import { send, SendError } from "@/lib/send";
 
 const groups = [
-  { name: "You", sections: [["profile", "Profile"], ["password", "Password"], ["appearance", "Appearance"]] },
-  { name: "Workspace", admin: true, sections: [["general", "General"], ["people", "People"], ["email", "Email"], ["audit", "Activity"]] },
-];
-export const settingsSections = Object.fromEntries(groups.flatMap((group) => group.sections)) as Record<string, string>;
+  { name: "You", sections: [["profile", "Profile", CircleUserRound], ["password", "Password", KeyRound], ["appearance", "Appearance", SunMoon]] },
+  { name: "Workspace", admin: true, sections: [["general", "General", Settings2], ["people", "People", Users], ["email", "Email", Mail], ["audit", "Activity", History]] },
+] satisfies { name: string; admin?: boolean; sections: [string, string, LucideIcon][] }[];
+export const settingsSections = Object.fromEntries(groups.flatMap((group) => group.sections.map(([key, label]) => [key, label]))) as Record<string, string>;
 
 export function SettingsNav({ admin }: { admin: boolean }) {
   const path = usePathname(), row = useRef<HTMLDivElement>(null);
@@ -28,11 +28,11 @@ export function SettingsNav({ admin }: { admin: boolean }) {
     const open = row.current?.querySelector<HTMLElement>("[aria-current=page]");
     if (open && row.current) row.current.scrollLeft = open.offsetLeft - (row.current.clientWidth - open.offsetWidth) / 2;
   }, [path]);
-  return <nav aria-label="Settings" data-stick="" className="max-w-full min-w-0 shrink-0 md:w-44"><div ref={row} className="relative flex gap-1 max-md:overflow-x-auto md:flex-col">
-    {groups.filter((group) => admin || !group.admin).map((group) => <div key={group.name} role="group" aria-label={group.name} className="flex gap-1 md:mb-4 md:flex-col">
+  return <nav aria-label="Settings" data-stick="" className="max-w-full min-w-0 shrink-0 md:w-[206px]"><div ref={row} className="relative flex gap-1 max-md:overflow-x-auto md:flex-col">
+    {groups.filter((group) => admin || !group.admin).map((group) => <div key={group.name} role="group" aria-label={group.name} className="flex gap-0.5 md:mb-4 md:flex-col">
       <p className="hidden px-4 py-1 text-xs font-medium text-muted-foreground md:block">{group.name}</p>
-      {group.sections.map(([key, label]) => <Button key={key} variant="ghost" asChild className="justify-start aria-[current=page]:bg-(--nav-active)">
-        <Link href={`/settings/${key}`} aria-current={path === `/settings/${key}` ? "page" : undefined}>{label}</Link>
+      {group.sections.map(([key, label, Icon]) => <Button key={key} variant="ghost" asChild className="justify-start gap-3 font-medium text-muted-foreground aria-[current=page]:bg-(--nav-active) aria-[current=page]:text-foreground">
+        <Link href={`/settings/${key}`} aria-current={path === `/settings/${key}` ? "page" : undefined}><Icon className="size-4" aria-hidden="true" />{label}</Link>
       </Button>)}
     </div>)}
   </div></nav>;
@@ -120,10 +120,10 @@ export function EmailSettings({ from, own }: { from: string | null; own: string 
   if (!from) return <SettingRows>
     <SettingRow id="state" label="Email" help="This app cannot send any email yet."><Badge variant="secondary" data-status-badge="warning">Off</Badge></SettingRow>
     <SettingRow id="turn-on" control="wide" label="How to turn it on" help="Whoever publishes this app opens it in Neander, chooses a sending address there and publishes it again. Then this page shows the address.">{null}</SettingRow>
-    <SettingRow id="meanwhile" control="wide" label="What to do until then" help="People can apply as usual, but their address is not checked. Under People you can copy invitation and password links and share them yourself. Rejected candidates get no email from here, so write to them from your own mailbox.">{null}</SettingRow>
+    <SettingRow id="meanwhile" control="wide" label="What to do until then" help="People can apply as usual. Under People you can copy invitation and password links and share them yourself. Rejected candidates get no email from here, so write to them from your own mailbox.">{null}</SettingRow>
   </SettingRows>;
   return <SettingRows>
-    <SettingRow id="state" label="Email" help="Invitations, password links, codes for applicants and messages to candidates."><Badge variant="secondary" data-status-badge="success">On</Badge></SettingRow>
+    <SettingRow id="state" label="Email" help="Invitations, password links and messages to candidates."><Badge variant="secondary" data-status-badge="success">On</Badge></SettingRow>
     <SettingRow id="from" label="Sent from" help="Chosen in Neander by whoever publishes this app.">{from}</SettingRow>
     <SettingRow id="test" label="Test email" help={`Goes to you, ${own}.`} error={error}><Button type="button" variant="outline" disabled={busy} onClick={() => void test()}>{busy && <LoaderCircle className="animate-spin" aria-hidden="true" />}Send test email</Button></SettingRow>
   </SettingRows>;

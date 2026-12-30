@@ -4,7 +4,7 @@ import { getDb } from "./db";
 import { canManageJobs, isHiringManagerAssignment } from "./policy";
 import { jobAssignments, jobs } from "./schema";
 import { isUuid } from "./recruiting-validation";
-export { candidateProfileName, isUuid, normalizeApplicantEmail, parseCandidateSearch, parseJobInput, validWebUrl } from "./recruiting-validation";
+export { isUuid, normalizeApplicantEmail, parseCandidateSearch, parseJobInput, validWebUrl } from "./recruiting-validation";
 
 export async function canAccessJob(member: ActiveMember, jobId: string) {
   if (canManageJobs(member.role)) return true;

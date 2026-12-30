@@ -74,7 +74,10 @@ async function apply(jobId, email, name) {
   form.set('fullName', name);
   form.set('email', email);
   form.set('resume', new Blob([makePdf()], { type: 'application/pdf' }), 'resume.pdf');
-  return submitFixtureApplication(origin, jobId, form, mailbox);
+  const result = await submitFixtureApplication(origin, jobId, form);
+  // The public answer never names the application, so staff data has to.
+  if (result.response.status === 201) result.json.applicationId = (await database.query('SELECT id FROM application WHERE job_id = $1 AND applicant_email = $2', [jobId, email.toLowerCase()])).rows[0]?.id;
+  return result;
 }
 
 async function addNote(cookie, applicationId, body) {

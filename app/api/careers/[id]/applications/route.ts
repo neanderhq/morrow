@@ -1,19 +1,17 @@
-import { randomUUID } from "node:crypto";
-import { and, eq, or, sql } from "drizzle-orm";
+import { and, eq, isNull, or, sql } from "drizzle-orm";
 import { getDb } from "../../../../../server/db";
 import { validEmail } from "../../../../../server/policy";
-import { candidateProfileName, isUuid, normalizeApplicantEmail, validWebUrl } from "../../../../../server/recruiting";
+import { isUuid, normalizeApplicantEmail, validWebUrl } from "../../../../../server/recruiting";
 import { MAX_RESUME_BYTES, validateResumeBytes } from "../../../../../server/resume-validation";
 import { applicationStageHistory, applications, auditEvents, candidates, jobs, workspaces } from "../../../../../server/schema";
 import { sameOrigin } from "../../../../../server/http";
-import { consumeApplicationAttempt, consumeApplicationSubmission, consumeVerificationEmail } from "../../../../../server/application-rate-limit";
-import { applicationRateLimitResponse, createApplicationPost } from "../../../../../server/application-form-data";
-import { issueApplicationEmailCode, verifyApplicationEmailCode } from "../../../../../server/application-email-code";
-import { emailConfig, sendManagedEmail } from "../../../../../server/rejection-provider";
+import { consumeApplicationAttempt, consumeApplicationBudget, consumeApplicationSubmission, consumeApplicationUpload } from "../../../../../server/application-rate-limit";
+import { createApplicationPost } from "../../../../../server/application-form-data";
+import { verifyApplicationEmailCode } from "../../../../../server/application-email-code";
 
 const response = (error: string, status: number) => Response.json({ error }, { status });
 const resumeError = (error: string) => Response.json({ error, field: "resume" }, { status: 400 });
-type ApplyResult = { ok: true; id: string } | { ok: false; error: string; status: 404 | 409 | 410 };
+type ApplyResult = { ok: true } | { ok: false; error: string; status: 404 | 410 };
 
 async function loadJob(request: Request, context: { params: Promise<{ id: string }> }) {
   if (!sameOrigin(request)) return response("Request origin was not accepted.", 403);
@@ -47,10 +45,9 @@ async function validateApplication(form: FormData) {
   const fileBytes = Buffer.from(await file.arrayBuffer());
   const validation = validateResumeBytes(fileBytes);
   if (!validation.ok) return resumeError(validation.error);
-  const verificationCode = String(form.get("verificationCode") ?? "").trim();
-  // Without email nobody can receive a code, so the address stays unconfirmed.
-  const emailConfirmed = Boolean(emailConfig());
-  return { fullName, email, phone, portfolioUrl, coverNote, fileBytes, resumeName: file.name, resumeType: validation.type, verificationCode, emailConfirmed };
+  // Only a page opened before codes were dropped still sends one. A wrong or old one never stops an application.
+  const emailConfirmed = verifyApplicationEmailCode(process.env.BETTER_AUTH_SECRET ?? "", email, String(form.get("verificationCode") ?? "").trim());
+  return { fullName, email, phone, portfolioUrl, coverNote, fileBytes, resumeName: file.name, resumeType: validation.type, emailConfirmed };
 }
 
 async function saveApplication(
@@ -65,17 +62,21 @@ async function saveApplication(
       if (!currentJob || currentJob.state === "draft") return { ok: false as const, error: "This job is not accepting applications.", status: 404 as const };
       if (currentJob.state === "closed") return { ok: false as const, error: "This job is no longer accepting applications.", status: 410 as const };
       await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${job.workspaceId}), hashtext(${email}))`);
-      const [candidate] = await tx.select({ id: candidates.id, name: candidates.name }).from(candidates)
-        .where(and(eq(candidates.workspaceId, job.workspaceId), sql`lower(${candidates.email}) = ${email}`)).limit(1);
-      const duplicateConditions = [eq(applications.applicantEmail, email)];
-      if (candidate) duplicateConditions.push(eq(applications.candidateId, candidate.id));
       const [existing] = await tx.select({ id: applications.id }).from(applications)
-        .where(and(eq(applications.workspaceId, job.workspaceId), eq(applications.jobId, jobId), or(...duplicateConditions))).limit(1);
-      if (existing) return { ok: false as const, error: "You’ve already applied for this job with that email address.", status: 409 as const };
-      const candidateName = candidateProfileName(candidate?.name ?? null, fullName);
-      const savedCandidate = candidate ?? (await tx.insert(candidates).values({
-        workspaceId: job.workspaceId, name: candidateName, email,
-      }).returning({ id: candidates.id }))[0];
+        .innerJoin(candidates, and(eq(applications.candidateId, candidates.id), eq(applications.workspaceId, candidates.workspaceId)))
+        .where(and(eq(applications.workspaceId, job.workspaceId), eq(applications.jobId, jobId),
+          or(eq(applications.applicantEmail, email), and(isNull(applications.applicantEmail), sql`lower(${candidates.email}) = ${email}`)))).limit(1);
+      if (existing) {
+        // The first application stays as it is. The hiring team sees that someone applied again, the applicant does not.
+        await tx.insert(auditEvents).values({ workspaceId: job.workspaceId, actorUserId: null, action: "application.repeated", entityType: "application", entityId: existing.id, details: { jobId } });
+        return { ok: true as const };
+      }
+      // Nobody has proved this address, so it never joins a person who is already here. Staff see that both may be the same.
+      const [known] = emailConfirmed ? await tx.select({ id: candidates.id }).from(candidates)
+        .innerJoin(applications, and(eq(applications.candidateId, candidates.id), eq(applications.workspaceId, candidates.workspaceId)))
+        .where(and(eq(candidates.workspaceId, job.workspaceId), sql`lower(${candidates.email}) = ${email}`, sql`${applications.emailConfirmed} is distinct from false`))
+        .orderBy(candidates.createdAt).limit(1) : [];
+      const savedCandidate = known ?? (await tx.insert(candidates).values({ workspaceId: job.workspaceId, name: fullName, email }).returning({ id: candidates.id }))[0];
       const [savedApplication] = await tx.insert(applications).values({
         workspaceId: job.workspaceId,
         jobId,
@@ -101,17 +102,12 @@ async function saveApplication(
         workspaceId: job.workspaceId, actorUserId: null, action: "application.received", entityType: "application", entityId: savedApplication.id,
         details: { jobId, jobTitle: currentJob.title, applicantName: fullName, applicantEmail: email },
       });
-      return { ok: true as const, id: savedApplication.id };
+      return { ok: true as const };
     });
-    // Without a confirmed address, saying "already applied" would tell anyone who has applied.
-    if (!emailConfirmed && (application.ok || application.status === 409)) return Response.json({ received: true }, { status: 201 });
     if (!application.ok) return response(application.error, application.status);
-    return Response.json({ applicationId: application.id }, { status: 201 });
+    // Always the same answer. Saying "already applied" would tell anyone who has applied.
+    return Response.json({ received: true }, { status: 201 });
   } catch (error) {
-    if (typeof error === "object" && error !== null && "code" in error && error.code === "23505") {
-      if (!emailConfirmed) return Response.json({ received: true }, { status: 201 });
-      return response("You’ve already applied for this job with that email address.", 409);
-    }
     console.error("Unable to save application", error);
     return response("We could not save your application. Please try again.", 500);
   }
@@ -120,31 +116,7 @@ async function saveApplication(
 export const POST = createApplicationPost({
   loadJob,
   getClientSecret: () => process.env.BETTER_AUTH_SECRET ?? "",
-  limiter: { consumeApplicationAttempt, consumeApplicationSubmission },
+  limiter: { consumeApplicationAttempt, consumeApplicationBudget, consumeApplicationSubmission, consumeApplicationUpload },
   validate: validateApplication,
-  async verify(_job, { email, verificationCode, emailConfirmed }, clientKey, secret, sourceKey) {
-    const config = emailConfig();
-    if (!config || !emailConfirmed) {
-      // The same budgets that limit codes per browser, network and address limit applications here.
-      const limit = await consumeVerificationEmail(secret, clientKey, sourceKey, email);
-      return limit.accepted ? undefined : applicationRateLimitResponse(limit.retryAfterSeconds);
-    }
-    if (verificationCode) {
-      if (verifyApplicationEmailCode(secret, email, verificationCode)) return;
-      return response("Enter a valid verification code for this email address or request a new one.", 400);
-    }
-
-    const limit = await consumeVerificationEmail(secret, clientKey, sourceKey, email);
-    if (!limit.accepted) return applicationRateLimitResponse(limit.retryAfterSeconds);
-
-    const code = issueApplicationEmailCode(secret, email);
-    const sent = await sendManagedEmail(config, {
-      sender: config.from, recipient: email, subject: "Verify your application email",
-      body: `Enter this code in your application form: ${code}\n\nThe code expires in 15 minutes. If you did not request it, you can ignore this email.`,
-      htmlBody: null,
-    }, { Name: "MorrowApplicationVerification", Value: randomUUID() });
-    if (sent.status !== "accepted") return response("Email verification is temporarily unavailable. Please try again.", 503);
-    return Response.json({ verificationRequired: true }, { status: 202, headers: { "Cache-Control": "no-store" } });
-  },
   save: saveApplication,
 });

@@ -35,6 +35,7 @@ const labels: Record<AuditAction, string> = {
   "job.closed": "Job closed",
   "job.reopened": "Job reopened",
   "application.received": "Application received",
+  "application.repeated": "Applied again, first application kept",
   "application.stage_changed": "Stage changed",
   "application.note_added": "Note added",
   "application.note_deleted": "Note deleted",

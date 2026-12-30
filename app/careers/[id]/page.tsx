@@ -12,7 +12,6 @@ import { Button } from "../../../components/ui/button";
 import { Card, CardContent } from "../../../components/ui/card";
 import { getDb } from "../../../server/db";
 import { isUuid } from "../../../server/recruiting-validation";
-import { emailConfig } from "../../../server/rejection-provider";
 import { logoPath } from "../../../server/workspace-email";
 import { jobs, workspaces } from "../../../server/schema";
 
@@ -48,7 +47,7 @@ export default async function CareerDetailPage({ params }: { params: Promise<{ i
         <section className="min-w-0"><Badge variant="secondary" className="mb-3">{employment[job.employmentType]}{job.remote && !/remote/i.test(job.location) ? " · Remote" : ""}</Badge><h1 className="[overflow-wrap:anywhere]">{job.title}</h1><p className="mt-3 break-words text-muted-foreground [overflow-wrap:anywhere]">{[job.department, job.location].filter(Boolean).join(" · ")}</p></section>
         <section className="grid gap-6 lg:grid-cols-[1fr_380px] lg:items-start">
           <Card className="py-0"><CardContent className="min-w-0 p-6 sm:p-7"><h2>About the role</h2><div className="mt-4"><FormattedText text={job.description} /></div></CardContent></Card>
-          <Card className="py-0" id="apply"><CardContent className="grid gap-5 p-6 sm:p-6"><div><h2>Apply for this role</h2><p className="mt-2 text-sm text-muted-foreground">Your résumé, your name and your email address are enough.</p></div><ApplicationForm jobId={job.id} emailOn={Boolean(emailConfig())} /></CardContent></Card>
+          <Card className="py-0" id="apply"><CardContent className="grid gap-5 p-6 sm:p-6"><div><h2>Apply for this role</h2><p className="mt-2 text-sm text-muted-foreground">Your résumé, your name and your email address are enough.</p></div><ApplicationForm jobId={job.id} /></CardContent></Card>
         </section>
       </>}
     </div>

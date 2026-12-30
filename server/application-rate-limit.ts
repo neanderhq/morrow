@@ -1,40 +1,18 @@
 import { inArray, lt, sql } from "drizzle-orm";
 import { getDb } from "./db";
 import { applicationSubmissionLimits } from "./schema";
-import { APPLICATION_SUBMISSION_WINDOW_MS, createRecruitingRateLimiter, type RecordRequest, type RequestLimit, type ReserveTogether } from "./application-rate-limit-policy";
+import { APPLICATION_SUBMISSION_WINDOW_MS, createRecruitingRateLimiter, type RecordRequest } from "./application-rate-limit-policy";
 
 export { APPLICATION_SUBMISSION_LIMIT, APPLICATION_SUBMISSION_WINDOW_MS, applicationSubmissionClientKey, applicationClientIdentitySetCookie, issueApplicationClientIdentity, shouldAcceptApplicationSubmission, verifyApplicationClientIdentity } from "./application-rate-limit-policy";
 let nextCleanupAt = 0;
 
-export const { consumeApplicationAttempt, consumeApplicationSubmission, consumeRecruitingRequest, consumeVerificationEmail } =
-  createRecruitingRateLimiter(recordRecruitingRequest, reserveRecruitingRequests);
-
-class ReservationDenied extends Error {
-  readonly limit: RequestLimit;
-  constructor(limit: RequestLimit) {
-    super("Reservation denied");
-    this.limit = limit;
-  }
-}
+export const { consumeApplicationAttempt, consumeApplicationBudget, consumeApplicationSubmission, consumeApplicationUpload, consumeRecruitingRequest } =
+  createRecruitingRateLimiter(recordRecruitingRequest);
 
 async function recordRecruitingRequest(...request: Parameters<RecordRequest>) {
   const limit = await recordRequest(getDb(), ...request);
   await removeExpiredLimits(request[3]);
   return limit;
-}
-
-async function reserveRecruitingRequests(reserve: Parameters<ReserveTogether>[0]) {
-  try {
-    return await getDb().transaction(async (tx) => {
-      const limit = await reserve((...request) => recordRequest(tx, ...request));
-      // Throwing is what rolls the transaction back.
-      if (!limit.accepted) throw new ReservationDenied(limit);
-      return limit;
-    });
-  } catch (error) {
-    if (error instanceof ReservationDenied) return error.limit;
-    throw error;
-  }
 }
 
 async function recordRequest(
@@ -60,7 +38,7 @@ async function removeExpiredLimits(now: Date) {
   if (now.getTime() < nextCleanupAt) return;
   nextCleanupAt = now.getTime() + APPLICATION_SUBMISSION_WINDOW_MS * 5;
   const db = getDb();
-  // Skip rows a reservation holds; waiting for one while holding another could deadlock with it.
+  // Skip rows another request is counting on right now.
   await db.delete(applicationSubmissionLimits).where(inArray(
     applicationSubmissionLimits.clientKeyHash,
     db.select({ clientKeyHash: applicationSubmissionLimits.clientKeyHash }).from(applicationSubmissionLimits).where(lt(

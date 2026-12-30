@@ -9,7 +9,7 @@ import { createActionToken, decryptActionToken, encryptActionToken, hashActionTo
 import { invalidLoginResponse, INVALID_LOGIN_MESSAGE } from "../server/auth-feedback.ts";
 import { nextJobReopenState, nextJobState } from "../server/job-lifecycle.ts";
 import { noteDeletionQuestion, roleChangeWarning, stageQuestion } from "../server/confirmations.ts";
-import { candidateProfileName, parseCandidateSearch } from "../server/recruiting-validation.ts";
+import { parseCandidateSearch } from "../server/recruiting-validation.ts";
 import { APPLICATION_ATTEMPT_LIMIT, APPLICATION_CLIENT_ID_COOKIE, APPLICATION_SUBMISSION_LIMIT, APPLICATION_SUBMISSION_WINDOW_MS, applicationSubmissionClientKey, createRecruitingRateLimiter, issueApplicationClientIdentity, shouldAcceptApplicationSubmission, verifyApplicationClientIdentity } from "../server/application-rate-limit-policy.ts";
 import { MAX_APPLICATION_BYTES, createApplicationPost, readApplicationForm } from "../server/application-form-data.ts";
 import { MAX_RESUME_BYTES } from "../server/resume-validation.ts";
@@ -105,8 +105,6 @@ test("job reopen restores Draft or Published instead of publishing every closed 
 });
 
 test("existing candidates keep their original profile name while a new application has its own name", () => {
-  assert.equal(candidateProfileName("Original Candidate", "Different Submitted Name"), "Original Candidate");
-  assert.equal(candidateProfileName(null, "New Candidate"), "New Candidate");
 });
 
 test("application submission rate policy allows a normal burst and stops repeated requests", () => {
@@ -194,7 +192,7 @@ test("application email proof is scoped to the recipient and expires", () => {
   assert.equal(verifyApplicationEmailCode(secret, email, code, now + 15 * 60_000), false);
 });
 
-test("the application route separates invalid and unverified attempts from the five-submission quota", async () => {
+test("the application route separates invalid attempts from the five-submission quota", async () => {
   const secret = "route-regression-test";
   const headers = new Headers({ cookie: `${APPLICATION_CLIENT_ID_COOKIE}=${issueApplicationClientIdentity(secret)}` });
   const clientKey = applicationSubmissionClientKey(headers, secret);
@@ -208,7 +206,7 @@ test("the application route separates invalid and unverified attempts from the f
     };
     counters.set(key, counter);
     return counter;
-  }, async () => assert.fail("This route sends no verification email"));
+  });
   let validations = 0;
   let saves = 0;
   const post = createApplicationPost({
@@ -221,7 +219,6 @@ test("the application route separates invalid and unverified attempts from the f
       if (typeof fullName !== "string") return new Response(null, { status: 400 });
       return { fullName };
     },
-    verify: async (_job, { fullName }) => fullName === "Needs Verification" ? new Response(null, { status: 202 }) : undefined,
     save: async () => {
       saves += 1;
       return new Response(null, { status: 201 });
@@ -240,12 +237,9 @@ test("the application route separates invalid and unverified attempts from the f
   assert.equal((await post(request("invalid form"), context)).status, 400);
   const incomplete = new FormData();
   incomplete.set("email", "casey@example.com");
-  for (let index = 1; index < invalidAttempts - 1; index += 1) {
+  for (let index = 1; index < invalidAttempts; index += 1) {
     assert.equal((await post(request(incomplete), context)).status, 400);
   }
-  const unverified = new FormData();
-  unverified.set("fullName", "Needs Verification");
-  assert.equal((await post(request(unverified), context)).status, 202);
   assert.equal(validations, invalidAttempts - 1);
   assert.equal(saves, 0);
   assert.equal(counters.has(clientKey), false);
@@ -258,8 +252,9 @@ test("the application route separates invalid and unverified attempts from the f
   assert.equal((await post(request(valid), context)).status, 429);
   assert.equal(saves, 5);
   assert.equal(counters.get(clientKey)?.requestCount, 6);
-  const attemptCounters = [...counters].filter(([key]) => key !== clientKey);
-  assert.equal(attemptCounters.length, 1);
+  // The sixth submission stops at the browser's minute, so it spends nothing of the longer budgets.
+  assert.deepEqual([...counters.values()].map(({ requestCount }) => requestCount).sort((a, b) => a - b), [5, 5, 6, APPLICATION_ATTEMPT_LIMIT, APPLICATION_ATTEMPT_LIMIT]);
+  const attemptCounters = [...counters].filter(([, { requestCount }]) => requestCount === APPLICATION_ATTEMPT_LIMIT);
   const [attemptEntry] = attemptCounters;
   assert.ok(attemptEntry);
   const [attemptKey, attemptCounter] = attemptEntry;

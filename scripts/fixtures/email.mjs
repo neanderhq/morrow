@@ -81,32 +81,18 @@ export async function openEmailFixture({ port = fixturePort, container, reuse = 
   return {
     port,
     attempts,
-    async code(email) {
-      const message = (await attempts()).findLast(({ body }) =>
-        body.Content.Simple.Subject.Data === 'Verify your application email'
-        && body.Destination.ToAddresses.includes(email.toLowerCase()));
-      const code = /Enter this code in your application form: (\d{13}\.[A-Za-z0-9_-]{22})/.exec(message?.body.Content.Simple.Body.Text.Data ?? '')?.[1];
-      assert.ok(code, 'The local SES receiver captured the requested verification code');
-      return code;
-    },
     async close() {
       if (server) await new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
     },
   };
 }
 
-export async function submitFixtureApplication(origin, jobId, form, mailbox) {
+export async function submitFixtureApplication(origin, jobId, form) {
   const identity = await fetch(new URL('/api/application-client', origin), { method: 'POST', headers: { origin } });
   assert.equal(identity.status, 200);
   const cookie = identity.headers.getSetCookie().map(value => value.split(';', 1)[0]).join('; ');
-  const post = () => fetch(new URL('/api/careers/' + jobId + '/applications', origin), {
+  const response = await fetch(new URL('/api/careers/' + jobId + '/applications', origin), {
     method: 'POST', headers: { origin, cookie }, body: form,
   });
-  let response = await post();
-  if (response.status === 202) {
-    await response.json();
-    form.set('verificationCode', await mailbox.code(form.get('email')));
-    response = await post();
-  }
   return { response, json: await response.json() };
 }

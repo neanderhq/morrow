@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { and, eq } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { Download } from "lucide-react";
 import Link from "next/link";
@@ -14,6 +14,7 @@ import { ApplicationStageSelect } from "@/components/application-stage";
 import { ApplicationTabs } from "@/components/application-tabs";
 import { LocalTime } from "@/components/local-time";
 import { PageName } from "@/components/page-name";
+import { SamePerson } from "@/components/same-person";
 import { SidePanel } from "@/components/side-panel";
 import { StageBadge } from "@/components/stage-badge";
 import { Button } from "@/components/ui/button";
@@ -21,7 +22,8 @@ import { getMember } from "../../../../server/access";
 import { getDb } from "../../../../server/db";
 import { canChangeApplicationStage, canManageJobs, type ApplicationStage } from "../../../../server/policy";
 import { canAccessApplication, isUuid } from "../../../../server/recruiting";
-import { applicationStageHistory, applications, candidates, jobs, user } from "../../../../server/schema";
+import { applicationStageHistory, applications, auditEvents, candidates, jobs, user } from "../../../../server/schema";
+import { maybeSamePerson } from "../../../../server/same-person";
 import { stageLabels } from "../../../../server/stages";
 
 const load = cache(async (id: string) => {
@@ -59,6 +61,11 @@ export default async function ApplicationDetailPage({ params }: Props) {
     id: applicationStageHistory.id, fromStage: applicationStageHistory.fromStage, toStage: applicationStageHistory.toStage, createdAt: applicationStageHistory.createdAt, actorName: actor.name,
   }).from(applicationStageHistory).leftJoin(actor, eq(applicationStageHistory.actorUserId, actor.id))
     .where(and(eq(applicationStageHistory.workspaceId, member.workspaceId), eq(applicationStageHistory.applicationId, id))).orderBy(applicationStageHistory.createdAt);
+  const [same, [repeated]] = await Promise.all([
+    maybeSamePerson(member, application.candidateId, email),
+    getDb().select({ createdAt: auditEvents.createdAt }).from(auditEvents)
+      .where(and(eq(auditEvents.workspaceId, member.workspaceId), eq(auditEvents.entityId, id), eq(auditEvents.action, "application.repeated"))).orderBy(desc(auditEvents.createdAt)).limit(1),
+  ]);
   const resume = `/api/applications/${id}/resume`;
 
   const overview = <div className="grid min-w-0 gap-6">
@@ -88,11 +95,12 @@ export default async function ApplicationDetailPage({ params }: Props) {
           <ApplicationStageSelect id={id} name={name} stage={application.stage as ApplicationStage} canChange={canChangeApplicationStage(member.role, true)} />
           <dl className="grid grid-cols-[5.5rem_minmax(0,1fr)] gap-x-4 gap-y-3">
             <Detail label="Job"><Link href={`/applications?job=${application.jobId}`} className="hover:underline">{application.jobTitle}</Link></Detail>
-            <Detail label="Email">{email ? <a href={`mailto:${email}`} className="hover:underline">{email}</a> : "None"}{application.emailConfirmed === false && <span className="block text-muted-foreground">Not confirmed. Email was off when this person applied.</span>}</Detail>
+            <Detail label="Email">{email ? <a href={`mailto:${email}`} className="hover:underline">{email}</a> : "None"}{email && application.emailConfirmed === false && <span className="block text-muted-foreground">Not confirmed</span>}</Detail>
+            {same.length > 0 && <Detail label="Same email"><SamePerson people={same} /><span className="block text-muted-foreground">May be the same person.</span></Detail>}
             {application.phone && <Detail label="Phone"><a href={`tel:${application.phone.replace(/[^+\d]/g, "")}`} className="hover:underline">{application.phone}</a></Detail>}
             {application.portfolioUrl && <Detail label="Link"><a href={application.portfolioUrl} target="_blank" rel="noopener noreferrer" className="hover:underline">{application.portfolioUrl.replace(/^https?:\/\/(www\.)?/, "")}</a></Detail>}
             <Detail label="Résumé"><a href={resume} className="hover:underline">{application.resumeName || "Download"}</a></Detail>
-            <Detail label="Received"><LocalTime value={application.createdAt} /></Detail>
+            <Detail label="Received"><LocalTime value={application.createdAt} />{repeated && <span className="block text-muted-foreground">Someone applied again with this email on <LocalTime value={repeated.createdAt} day />. The first application stayed.</span>}</Detail>
             <Detail label="Candidate"><Link href={`/candidates/${application.candidateId}`} className="hover:underline">All applications</Link></Detail>
           </dl>
         </div>

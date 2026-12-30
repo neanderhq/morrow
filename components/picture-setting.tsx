@@ -51,9 +51,9 @@ export function PictureSetting({ id, label, help, picture, letter, photo = false
           {picture ? <img src={picture} alt={`${label} now`} /> : <span aria-hidden="true">{letter.trim().slice(0, 1).toUpperCase()}</span>}
         </span>
         <Button ref={button} data-action="secondary" type="button" variant="outline" aria-disabled={busy} aria-describedby={`${id}-help`} onClick={() => { if (!busy) input.current?.click() }}>
-          <ImageUp aria-hidden="true" />{picture ? `Replace ${label.toLowerCase()}` : `Upload ${label.toLowerCase()}`}
+          <ImageUp aria-hidden="true" />{picture ? "Choose another" : `Upload ${label.toLowerCase()}`}
         </Button>
-        {picture && <Button type="button" variant="ghost" aria-disabled={busy} onClick={() => { if (!busy) void save(null) }}>Remove<span className="sr-only"> {label.toLowerCase()}</span></Button>}
+        {picture && <Button type="button" variant="ghost" aria-disabled={busy} onClick={() => { if (!busy) void save(null) }}>Remove {label.toLowerCase()}</Button>}
       </div>
     </SettingRow>
   )

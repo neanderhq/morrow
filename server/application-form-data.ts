@@ -12,22 +12,19 @@ export function applicationRateLimitResponse(retryAfterSeconds: number) {
 }
 
 type ApplicationContext = { params: Promise<{ id: string }> };
-type ApplicationLimiter = Pick<ReturnType<typeof createRecruitingRateLimiter>, "consumeApplicationAttempt" | "consumeApplicationSubmission">;
+type ApplicationLimiter = Pick<ReturnType<typeof createRecruitingRateLimiter>, "consumeApplicationAttempt" | "consumeApplicationBudget" | "consumeApplicationSubmission" | "consumeApplicationUpload">;
 
 export function createApplicationPost<Job, Submission>({
   loadJob,
   getClientSecret,
   limiter,
   validate,
-  verify,
   save,
 }: {
   loadJob: (request: Request, context: ApplicationContext) => Promise<Job | Response>;
   getClientSecret: () => string;
   limiter: ApplicationLimiter;
   validate: (form: FormData) => Promise<Submission | Response>;
-  // sourceKey is the trusted client address key, or null when Neander supplies no trusted address.
-  verify: (job: Job, submission: Submission, clientKey: string, secret: string, sourceKey: string | null) => Promise<Response | undefined>;
   save: (job: Job, submission: Submission) => Promise<Response>;
 }) {
   return async (request: Request, context: ApplicationContext) => {
@@ -38,14 +35,18 @@ export function createApplicationPost<Job, Submission>({
     const clientKey = applicationSubmissionClientKey(request.headers, secret);
     if (!clientKey) return Response.json({ error: "Please refresh the application form and try again." }, { status: 403 });
 
-    const form = await readApplicationForm(request, () => limiter.consumeApplicationAttempt(clientKey));
+    // Null when Neander supplies no trusted address.
+    const sourceKey = applicationSourceKey(request.headers, secret);
+    const form = await readApplicationForm(request, async () => {
+      const attempt = await limiter.consumeApplicationAttempt(clientKey);
+      return attempt.accepted ? limiter.consumeApplicationUpload(secret, sourceKey) : attempt;
+    });
     if (form instanceof Response) return form;
     const submission = await validate(form);
     if (submission instanceof Response) return submission;
-    const verification = await verify(job, submission, clientKey, secret, applicationSourceKey(request.headers, secret));
-    if (verification) return verification;
 
-    const limit = await limiter.consumeApplicationSubmission(clientKey);
+    let limit = await limiter.consumeApplicationSubmission(clientKey);
+    if (limit.accepted) limit = await limiter.consumeApplicationBudget(secret, clientKey, sourceKey);
     if (!limit.accepted) return applicationRateLimitResponse(limit.retryAfterSeconds);
     return save(job, submission);
   };

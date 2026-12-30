@@ -18,6 +18,7 @@ export const auditActions = [
   "job.closed",
   "job.reopened",
   "application.received",
+  "application.repeated",
   "application.stage_changed",
   "application.note_added",
   "application.note_deleted",
