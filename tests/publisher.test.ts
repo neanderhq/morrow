@@ -4,6 +4,9 @@ import { registerHooks } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { decryptActionToken } from "../server/security.ts";
+
+process.env.BETTER_AUTH_SECRET ??= "publisher-test-secret";
 
 const publisherEmail = "owner@example.test";
 const appOrigin = "https://app.example.test";
@@ -97,7 +100,11 @@ test("first admin uses the mounted credential adapters and requires verified ten
     await sendLink();
     assert.equal(actions.length, 1);
     assert.equal(actions[0].action, "sendOobCode");
-    assert.equal(actions[0].body.continueUrl, appOrigin + "/setup");
+    // The address travels sealed, so the setup page can fill it in and nobody reads it on the way.
+    const next = new URL(String(actions[0].body.continueUrl));
+    assert.equal(next.origin + next.pathname, appOrigin + "/setup");
+    assert.equal(decryptActionToken(next.searchParams.get("for") ?? ""), actions[0].body.email);
+    assert.equal(decodeURIComponent(next.href).includes("@"), false);
     assert.equal(await enroll(), "fixture-owner");
     assert.deepEqual(actions.splice(0).map(({ action }) => action), ["sendOobCode", "signInWithEmailLink", "update"]);
   });

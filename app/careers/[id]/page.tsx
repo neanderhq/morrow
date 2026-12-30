@@ -1,5 +1,6 @@
 import { ThemeToggle } from "@/components/theme-toggle";
 import Link from "next/link";
+import { Company } from "@/components/company";
 import { and, eq } from "drizzle-orm";
 import { notFound } from "next/navigation";
 import { ApplicationForm } from "../../../components/application-form";
@@ -9,6 +10,7 @@ import { Card, CardContent } from "../../../components/ui/card";
 import { getDb } from "../../../server/db";
 import { isUuid } from "../../../server/recruiting-validation";
 import { emailConfig } from "../../../server/rejection-provider";
+import { logoPath } from "../../../server/workspace-email";
 import { jobs, workspaces } from "../../../server/schema";
 
 export const dynamic = "force-dynamic";
@@ -21,12 +23,12 @@ export default async function CareerDetailPage({ params }: { params: Promise<{ i
   const [job] = await getDb().select({
     id: jobs.id, title: jobs.title, department: jobs.department, location: jobs.location,
     employmentType: jobs.employmentType, remote: jobs.remote, description: jobs.description,
-    state: jobs.state, workspaceName: workspaces.name,
+    state: jobs.state, workspaceName: workspaces.name, logoUpdatedAt: workspaces.logoUpdatedAt,
   }).from(jobs).innerJoin(workspaces, eq(jobs.workspaceId, workspaces.id))
     .where(and(eq(jobs.id, id), eq(workspaces.singletonKey, "primary"))).limit(1);
   if (!job || job.state === "draft") notFound();
   return <main className="min-h-screen bg-muted/30">
-    <header className="border-b bg-background"><div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-2 px-5 py-5"><Link href="/careers" className="break-words font-semibold [overflow-wrap:anywhere]">{job.workspaceName} careers</Link><Link href="/careers" className="text-sm text-muted-foreground hover:text-foreground">All openings</Link><ThemeToggle /></div></header>
+    <header className="border-b bg-background"><div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-2 px-5 py-5"><Link href="/careers" className="min-w-0"><Company name={job.workspaceName} logo={logoPath(job.logoUpdatedAt)} /></Link><Link href="/careers" className="text-sm text-muted-foreground hover:text-foreground">All openings</Link><ThemeToggle /></div></header>
     <div className="mx-auto grid max-w-5xl gap-6 px-5 py-8 sm:py-12">
       {job.state === "closed" ? <Card className="py-0"><CardContent className="px-6 py-12 text-center"><h1 className="text-2xl">This job is no longer accepting applications</h1><p className="mt-3 text-muted-foreground">This position has closed. Browse our other open roles instead.</p><Button asChild className="mt-6"><Link href="/careers">View open positions</Link></Button></CardContent></Card> : <>
         <section className="min-w-0"><Badge variant="secondary" className="mb-3">{employment[job.employmentType]}{job.remote ? " · Remote" : ""}</Badge><h1 className="[overflow-wrap:anywhere]">{job.title}</h1><p className="mt-3 break-words text-muted-foreground [overflow-wrap:anywhere]">{[job.department, job.location].filter(Boolean).join(" · ")}</p></section>

@@ -5,14 +5,14 @@ type DashboardTask = { title: string; description: string; href: string; complet
 type DashboardContent = { roleLabel: string; introduction: string; taskDescription: string; tasks: DashboardTask[] };
 
 export function dashboardContent(role: StaffRole, { jobCount, staffCount }: DashboardCounts): DashboardContent {
-  const profileTask = { title: "Set up your profile", description: "Make sure your name is up to date.", href: "/profile", complete: true };
+  const profileTask = { title: "Set up your profile", description: "Make sure your name is up to date.", href: "/settings/profile", complete: true };
   if (role === "admin") return {
     roleLabel: "Admin workspace",
     introduction: "Manage your team, jobs, and recruiting work from one place.",
     taskDescription: "Workspace setup and recruiting work for Admins.",
     tasks: [
       { title: jobCount ? "Manage jobs" : "Create your first job", description: "Draft a role, publish it, and share the public application link.", href: "/jobs", complete: jobCount > 0 },
-      { title: "Build your team", description: "Invite teammates and choose their roles.", href: "/staff", complete: staffCount > 1 },
+      { title: "Build your team", description: "Invite teammates and choose their roles.", href: "/settings/people", complete: staffCount > 1 },
       profileTask,
     ],
   };

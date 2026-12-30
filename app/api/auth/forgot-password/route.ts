@@ -1,23 +1,22 @@
-import { createHash, createHmac, randomUUID } from "node:crypto";
+import { createHash, createHmac } from "node:crypto";
 import { isIP } from "node:net";
 import { and, eq } from "drizzle-orm";
 import { after } from "next/server";
 import { consumeRecruitingRequest } from "../../../../server/application-rate-limit";
 import { trustedClientSource } from "../../../../server/client-source";
 import { getDb } from "../../../../server/db";
-import { plainEmail, renderEmail } from "../../../../server/email-template";
 import { sameOrigin } from "../../../../server/http";
 import { createResetLink } from "../../../../server/password-reset";
 import { validEmail } from "../../../../server/policy";
-import { emailConfig, sendManagedEmail } from "../../../../server/rejection-provider";
+import { emailConfig } from "../../../../server/rejection-provider";
 import { auditEvents, memberships, user, workspaces } from "../../../../server/schema";
+import { sendWorkspaceEmail } from "../../../../server/workspace-email";
 
 const minute = 60_000;
 
 export async function POST(request: Request) {
   if (!sameOrigin(request)) return Response.json({ message: "Request origin was not accepted." }, { status: 403 });
-  const config = emailConfig();
-  if (!config) return Response.json({ message: "This workspace cannot send email. Ask your admin for a reset link." }, { status: 409 });
+  if (!emailConfig()) return Response.json({ message: "This workspace cannot send email. Ask your admin for a reset link." }, { status: 409 });
   const secret = process.env.BETTER_AUTH_SECRET;
   const origin = process.env.BETTER_AUTH_URL;
   if (!secret || !origin) return Response.json({ message: "Password help is not available right now. Try again shortly." }, { status: 503 });
@@ -53,10 +52,7 @@ export async function POST(request: Request) {
         body: `Hello ${person.name},\n\nSomeone asked for a new password for your account at ${person.company}. The link works once and for one hour.\n\nIf that was not you, ignore this email. Your password stays as it is.`,
         action: { label: "Choose a new password", href: resetUrl },
       };
-      const sent = await sendManagedEmail(config, {
-        sender: config.from, recipient: person.email, subject: message.subject, body: plainEmail(message), htmlBody: renderEmail({ company: person.company, ...message }),
-      }, { Name: "MorrowPasswordReset", Value: randomUUID() });
-      if (sent.status !== "accepted") console.error("A password reset email was not confirmed as sent:", sent.status);
+      await sendWorkspaceEmail(person.workspaceId, person.email, message);
     } catch (error) {
       console.error("Unable to send a password reset email", error);
     }

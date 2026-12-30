@@ -1,6 +1,7 @@
 import { createRequire } from "node:module";
 import { authConfiguration, identityRequest, tenantAuth } from "./auth";
 import { validEmail } from "./policy.ts";
+import { encryptActionToken } from "./security.ts";
 
 const requireRuntime = createRequire(`${process.cwd()}/package.json`);
 const firstPublisherPath = "/cloud/auth/first-publisher";
@@ -61,7 +62,7 @@ async function providerRequest(action: string, body: Record<string, unknown>) {
 export async function sendPublisherLink(email: string, origin: string) {
   if (email !== await firstPublisherEmail()) return;
   const sent = await providerRequest("sendOobCode", {
-    email, requestType: "EMAIL_SIGNIN", continueUrl: new URL("/setup", origin).href, canHandleCodeInApp: true,
+    email, requestType: "EMAIL_SIGNIN", continueUrl: new URL(`/setup?for=${encryptActionToken(email)}`, origin).href, canHandleCodeInApp: true,
   });
   if (!sent.ok) throw unavailable();
 }

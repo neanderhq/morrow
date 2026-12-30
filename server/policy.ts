@@ -1,5 +1,13 @@
 export const staffRoles = ["admin", "recruiter", "hiring_manager", "interviewer"] as const;
 export type StaffRole = (typeof staffRoles)[number];
+export const roleLabels: Record<StaffRole, string> = { admin: "Admin", recruiter: "Recruiter", hiring_manager: "Hiring manager", interviewer: "Interviewer" };
+/** What each role may do, in the words people see when they choose one. */
+export const roleHelp: Record<StaffRole, string> = {
+  admin: "Everything, also people, settings and the activity list.",
+  recruiter: "All jobs, applications and candidates.",
+  hiring_manager: "The jobs they are responsible for and the people who applied there.",
+  interviewer: "The people they interview for assigned jobs, and their own scorecards.",
+};
 export const applicationStages = ["applied", "screening", "interview", "offer", "hired", "rejected"] as const;
 export type ApplicationStage = (typeof applicationStages)[number];
 

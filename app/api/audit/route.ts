@@ -94,17 +94,20 @@ export async function GET(request: Request) {
       const jobTitle = application?.jobTitle || detailValue(row.details, "jobTitle");
       recordLabel = [name, jobTitle].filter(Boolean).join(" · ") || "Application no longer available";
       if (application) recordHref = `/applications/${application.id}`;
+    } else if (row.entityType === "workspace") {
+      recordLabel = detailValue(row.details, "to") || member.workspaceName;
+      recordHref = "/settings/general";
     } else if (row.entityType === "workspace_member" && row.entityId) {
       const staff = staffById.get(row.entityId);
       recordLabel = staff ? `${staff.name} · ${staff.email}` : "Staff record no longer available";
-      if (staff) recordHref = `/staff#staff-${staff.id}`;
+      if (staff) recordHref = `/settings/people#staff-${staff.id}`;
     } else if (row.entityType === "staff_invitation" && row.entityId) {
       const invite = invitationById.get(row.entityId);
       const email = invite?.email || detailValue(row.details, "email");
       recordLabel = email ? `Invitation · ${email}` : "Invitation no longer available";
       if (invite) {
         const acceptedStaff = invite.acceptedAt ? staffByEmail.get(invite.email.toLowerCase()) : null;
-        recordHref = acceptedStaff ? `/staff#staff-${acceptedStaff.id}` : invite.acceptedAt ? null : `/staff#invite-${invite.id}`;
+        recordHref = acceptedStaff ? `/settings/people#staff-${acceptedStaff.id}` : invite.acceptedAt ? null : `/settings/people#invite-${invite.id}`;
       }
     }
     const applicant = row.action === "application.received"

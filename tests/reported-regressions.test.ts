@@ -61,7 +61,7 @@ test("role-specific dashboard content keeps Admin-only tasks off Recruiter dashb
   const recruiter = dashboardContent("recruiter", { jobCount: 2, staffCount: 8 });
   const recruiterText = JSON.stringify(recruiter);
   assert.equal(recruiter.roleLabel, "Recruiter workspace");
-  assert.equal(recruiter.tasks.some((task) => task.href === "/staff"), false);
+  assert.equal(recruiter.tasks.some((task) => task.href === "/settings/people"), false);
   assert.equal(recruiterText.includes("Build your team"), false);
   assert.equal(recruiterText.includes("Pending invitations"), false);
   assert.equal(recruiterText.includes("Invite teammate"), false);
@@ -71,7 +71,7 @@ test("role-specific dashboard content keeps Admin-only tasks off Recruiter dashb
     const content = dashboardContent(role, { jobCount: 1, staffCount: 1 });
     assert.equal(content.tasks.some((task) => task.href === "/jobs"), true);
     assert.equal(content.tasks.some((task) => task.href === "/applications"), true);
-    assert.equal(content.tasks.some((task) => task.href === "/profile"), true);
+    assert.equal(content.tasks.some((task) => task.href === "/settings/profile"), true);
   }
 });
 

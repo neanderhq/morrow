@@ -26,6 +26,8 @@ const binary = customType<{ data: Buffer; driverData: Buffer }>({ dataType: () =
 export const workspaces = pgTable("workspace", {
   id: uuid("id").defaultRandom().primaryKey(),
   name: text("name").notNull(),
+  logo: binary("logo"),
+  logoUpdatedAt: timestamp("logo_updated_at", { withTimezone: true }),
   singletonKey: text("singleton_key").default("primary").notNull().unique(),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
@@ -55,6 +57,9 @@ export const invitations = pgTable("staff_invitation", {
   encryptedToken: text("encrypted_token"),
   expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
   acceptedAt: timestamp("accepted_at", { withTimezone: true }),
+  // When the last email left and how it went: sent, failed or off. Empty for older invitations.
+  sentAt: timestamp("sent_at", { withTimezone: true }),
+  emailStatus: text("email_status"),
   createdBy: text("created_by").notNull().references(() => user.id),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
 }, (table) => [index("staff_invitation_workspace_email_idx").on(table.workspaceId, table.email)]);
